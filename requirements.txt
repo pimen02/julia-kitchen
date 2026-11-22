@@ -1,0 +1,4 @@
+# Julia Kitchen v1 — tanpa dependensi runtime (Python stdlib saja).
+# File ini sengaja kosong: aplikasi jalan tanpa `pip install` apa pun.
+# Hanya untuk tes pengembangan:
+#   pip install pytest
