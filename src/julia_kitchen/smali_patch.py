@@ -14,8 +14,9 @@ bukan pencarian pola teks bebas seperti fOmey:
   ``canCallerAccessMockLocation`` dan ``noteMockLocationAccess`` diubah
   menjadi ``return true``.
 * Patch C (gnss-off, opsional): method ``reportLocation`` /
-  ``onReportLocation`` di GnssLocationProvider diubah menjadi
-  ``return false``.
+  ``onReportLocation`` / ``handleReportLocation`` di GnssLocationProvider
+  diubah menjadi ``return false`` (atau ``return-void`` kalau method-nya
+  void, seperti di ROM OEM HyperOS).
 
 PENTING — kejujuran engine:
 * Patch HANYA bekerja pada file ``.smali`` (hasil ``baksmali``). Engine
@@ -51,6 +52,12 @@ LOCATION_MANAGER_SERVICE_CLASSES = [
 PATCH_A_CLASSES = MOCK_PROVIDER_CLASSES + LOCATION_MANAGER_SERVICE_CLASSES
 
 APPOPS_HELPER_CLASS = "Lcom/android/server/location/AppOpsHelper;"
+# Android 12+: AppOpsHelper pindah ke subpaket injector (AOSP). Kedua path
+# dicoba — ROM QTI/HyperOS (mis. spesn Android 13) memakai yang injector.
+APPOPS_HELPER_CLASSES = [
+    "Lcom/android/server/location/injector/AppOpsHelper;",
+    APPOPS_HELPER_CLASS,
+]
 APPOPS_NOTEOP = "AppOpsHelper;->noteOp("
 TEST_PROVIDER_METHODS = {
     "addTestProvider",
@@ -63,7 +70,16 @@ GNSS_CLASSES = [
     "Lcom/android/server/location/gnss/GnssLocationProvider;",
     "Lcom/android/server/location/GnssLocationProvider;",
 ]
-GNSS_METHODS = {"reportLocation", "onReportLocation"}
+# Android 12+ (AOSP): reportLocation/onReportLocation mengembalikan Z.
+# ROM OEM (HyperOS spesn, Android 13): onReportLocation dan
+# handleReportLocation mengembalikan V (void) — onReportLocation hanya
+# mem-posting lambda yang memanggil handleReportLocation, jadi keduanya
+# di-patch supaya laporan GNSS benar-benar berhenti di kedua pintu masuk.
+# onReportLocations (batch, V) juga di-patch: jalurnya memanggil
+# reportLocation(LocationResult) di AbstractLocationProvider yang langsung
+# meneruskan ke listener — TIDAK melewati handleReportLocation, jadi tanpa
+# ini laporan batch GNSS masih lolos.
+GNSS_METHODS = {"reportLocation", "onReportLocation", "handleReportLocation", "onReportLocations"}
 
 _METHOD_RE = re.compile(r"^\s*\.method\s+(?:\S+\s+)*?(\w+)\((.*?)\)(\S*)\s*$")
 _INVOKE_SET_MOCK_RE = re.compile(
@@ -84,7 +100,7 @@ _MOVE_RESULT_RE = re.compile(r"^(\s*)move-result\s+(v\d+)\s*$")
 class PatchChange:
     file: str
     method: str
-    kind: str  # "nop-set-mock" | "force-noteop-true" | "return-true" | "return-false"
+    kind: str  # "nop-set-mock" | "force-noteop-true" | "return-true" | "return-false" | "return-void"
     detail: str
 
 
@@ -327,6 +343,11 @@ def _force_noteop_true(
             )
             pending = False
             continue
+        # Baris kosong di output baksmali TIDAK boleh membatalkan pending:
+        # move-result sering terpisah dari invoke oleh baris kosong.
+        if pending and line.strip() == "":
+            out.append(line)
+            continue
         pending = False
         out.append(line)
     return out, changes
@@ -348,16 +369,19 @@ def patch_c_text(text: str, rel_name: str) -> tuple[str, list[PatchChange]]:
         if i in blocks:
             end, name, ret = blocks[i]
             block = lines[i : end + 1]
-            if name in GNSS_METHODS and ret == "Z":
-                out.extend(
-                    _replace_method_body(
-                        block, ["    const/4 v0, 0x0", "    return v0"]
-                    )
-                )
-                changes.append(
-                    PatchChange(rel_name, name, "return-false",
-                                f"{name} diubah jadi return false (GNSS off)")
-                )
+            if name in GNSS_METHODS and ret in ("Z", "V"):
+                if ret == "V":
+                    # Method void (ROM OEM): tidak ada nilai kembali — cukup
+                    # return-void di baris pertama supaya isi method tidak jalan.
+                    new_body = ["    return-void"]
+                    kind = "return-void"
+                    detail = f"{name} diubah jadi return-void (GNSS off)"
+                else:
+                    new_body = ["    const/4 v0, 0x0", "    return v0"]
+                    kind = "return-false"
+                    detail = f"{name} diubah jadi return false (GNSS off)"
+                out.extend(_replace_method_body(block, new_body))
+                changes.append(PatchChange(rel_name, name, kind, detail))
                 i = end + 1
                 continue
             out.extend(block)
@@ -429,7 +453,7 @@ def patch_smali_dir(
 
     # -- Patch B ------------------------------------------------------------
     if "B" in wanted:
-        targets = LOCATION_MANAGER_SERVICE_CLASSES + [APPOPS_HELPER_CLASS]
+        targets = LOCATION_MANAGER_SERVICE_CLASSES + APPOPS_HELPER_CLASSES
         for descriptor in targets:
             path = find_class_file(smali_dir, descriptor)
             if path is None:
@@ -440,7 +464,7 @@ def patch_smali_dir(
             new_text, changes = patch_b_text(
                 path.read_text(encoding="utf-8"),
                 rel,
-                is_appops_helper=(descriptor == APPOPS_HELPER_CLASS),
+                is_appops_helper=(descriptor in APPOPS_HELPER_CLASSES),
             )
             if changes:
                 _read_write(path, new_text)

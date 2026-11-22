@@ -407,9 +407,11 @@ def test_extract_real_ext4_image_with_real_debugfs(tmp_path, fake_bin, monkeypat
     out = tmp_path / "real.erofs"
     monkeypatch.setenv("FAKE_OUT", str(out))
     # PATH: /usr/sbin DULU supaya debugfs ASLI yang dipakai (bukan stub
-    # debugfs palsu di bin_dir); mkfs.erofs hanya ada sebagai stub.
+    # debugfs palsu di bin_dir); bin_dir palsu SEBELUM /usr/bin supaya
+    # stub mkfs.erofs menang atas mkfs.erofs ASLI (erofs-utils kini
+    # terpasang di VM ini — dulu tidak ada).
     monkeypatch.setenv(
-        "PATH", "/usr/sbin:/usr/bin:/bin" + os.pathsep + str(fake_bin["bin"]))
+        "PATH", "/usr/sbin" + os.pathsep + str(fake_bin["bin"]) + os.pathsep + "/usr/bin:/bin")
     report = images.convert_image(real_img, "auto", "erofs", out)
     assert report["tools"] == ["debugfs", "mkfs.erofs"]
     calls = _calls(fake_bin["log"])

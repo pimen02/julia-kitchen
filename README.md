@@ -34,7 +34,7 @@ Konsepnya (sesuai keputusan 13 Nov 2026): edit `/system/framework/services.jar` 
 | Deteksi versi Android (API 28–37 → Android 9–17) + layout mock (12+ / pra-12) | ✅ |
 | **Patch mock location A/B/C di `services.jar`** (mode smali & mode jar) | ✅ |
 | Verifikasi patch — **gagal keras** kalau tidak ada kelas target (tidak pernah silent no-op) | ✅ |
-| Unpack / repack `boot.img` (header klasik v0–v2, pure Python) | ✅ |
+| Unpack / repack `boot.img` (header `ANDROID!` v0–v4, pure Python) | ✅ |
 | Unpack / repack `dtbo.img` (pure Python) | ✅ |
 | Patch `vbmeta.img` (disable verity + verification, pure Python) | ✅ |
 | **Final check: ROM oprek wajib boot + vbmeta, kalau tidak = TIDAK AMAN DI-FLASH** | ✅ |
@@ -238,7 +238,7 @@ Kenapa patch yang sama berlaku untuk Android 12–15: perubahan pemecah **hanya 
 Patch boot/vbmeta di sini adalah **patch VERIFIKASI, BUKAN patch Magisk buat root**. Tujuannya satu: mematikan AVB/dm-verity supaya ROM yang sudah dioprek mau di-load dan bisa booting normal.
 
 ```bash
-# Info + unpack / repack boot.img (pure Python, header klasik ANDROID! v0-v2)
+# Info + unpack / repack boot.img (pure Python, header ANDROID! v0–v4)
 kitchen boot info boot.img
 kitchen boot unpack boot.img --out boot.unpacked
 kitchen boot repack boot.unpacked --out boot-repacked.img
@@ -253,7 +253,7 @@ kitchen dtbo repack dtbo.unpacked --out dtbo-repacked.img
 kitchen vbmeta info vbmeta.img
 kitchen vbmeta patch vbmeta.img --out vbmeta-patched.img --project kerja/
 
-# Vendor boot (butuh magiskboot, format v3/v4 tidak didukung parser murni)
+# Vendor boot (butuh magiskboot — format VNDRBOOT, bukan boot.img)
 # -> lewat tab Images / fungsi vendor_boot_unpack
 ```
 
@@ -341,12 +341,12 @@ Yang **tidak** diklaim sebagai perbaikan (karena belum ada di v1): deodexer, eks
 
 ## Batasan yang jujur (baca sebelum dipakai)
 
-- **Belum dites di ROM nyata, HP nyata, atau flash nyata.** Semua tes v1 (76 tes) memakai fixture sintetis (file `.smali` tiruan, image tiruan, folder ROM tiruan) di Linux — kecuali ekstraksi ext4 yang memakai image ext4 asli + `debugfs` asli. Tidak ada satu pun klaim "sudah terbukti boot di HP" di repo ini — kalau ada yang mengklaim begitu, itu salah.
-- **Odex/vdex cleanup di ROM nyata belum terverifikasi.** Kode menghapus `.odex`/`.vdex` basi untuk `services.jar` (`list_stale_oat`) dan untuk APK hasil debloat, tapi perilaku ini di ROM beneran (termasuk jar yang ter-strip, kodenya hanya ada di `.vdex`) belum dites.
+- **Belum dites di HP nyata atau flash nyata.** Tes otomatis (86 tes) memakai fixture sintetis di Linux — kecuali ekstraksi ext4 yang memakai image ext4 asli + `debugfs` asli. Pekerjaan ROM spesn 22 Nov 2026 memakai firmware asli untuk verifikasi manual (patch A/B/C di services.jar asli + roundtrip boot.img v3 byte-identik + vbmeta big-endian), tapi tetap: tidak ada satu pun klaim "sudah terbukti boot di HP" di repo ini — kalau ada yang mengklaim begitu, itu salah.
+- **Odex/vdex cleanup di ROM nyata sudah dilakukan manual sekali (spesn, 22 Nov 2026).** `services.{odex,vdex,art}` basi dihapus dari system image asli via `debugfs`, terverifikasi hilang + `e2fsck` bersih. Tapi jalur otomatis kitchen (`list_stale_oat`) sendiri belum dites di ROM beneran (termasuk jar yang ter-strip, kodenya hanya ada di `.vdex`).
 - **GMS FusedLocationProvider belum teruji.** Patch menyasar `services.jar` (AOSP). Apakah lokasi dari Google Play Services (FusedLocationProvider) ikut bersih dari tanda mock, belum dites.
 - **Variasi OEM belum teruji.** Nama/posisi kelas bisa beda di Samsung (One UI), MIUI/HyperOS, dan ROM vendor lain. Patch gagal keras kalau kelas target tidak ditemukan — itu disengaja, supaya tidak silent no-op.
 - **Windows belum dites.** GUI/CLI Windows hanya ditulis dari struktur kode + `run-gui.bat`; yang dites hanya Linux + smoke test GUI di bawah `xvfb-run`.
-- **Boot img klasik saja (pure Python).** Parser boot murni mendukung header `ANDROID!` v0–v2; vendor_boot v3/v4 hanya lewat wrapper `magiskboot`. Super image hanya lewat wrapper `lpunpack`/`lpmake`. Konversi filesystem (ext4/f2fs/erofs) dijalankan beneran (`kitchen image convert`): folder hasil unpack di-build ke image tujuan; image diekstrak dulu (ext4 via `debugfs rdump`, erofs via `fsck.erofs --extract`). Ekstraksi image f2fs belum didukung (butuh mount root). Dites dengan tool stub + image tiruan; tool asli (make_ext4fs/mkfs.erofs/mkfs.f2fs) tidak ada di VM ini, jadi kalau belum terpasang tool gagal jelas dengan cara install.
+- **Boot img v0–v4 (pure Python).** Parser boot murni mendukung header `ANDROID!` v0–v4, termasuk trailer (vbmeta tertanam + footer AVB) yang dikembalikan byte-identik saat repack; roundtrip boot.img v3 asli (spesn) terverifikasi byte-identik. `vendor_boot` (format `VNDRBOOT`, beda dari `boot.img`) tetap hanya lewat wrapper `magiskboot`. Super image hanya lewat wrapper `lpunpack`/`lpmake`. Konversi filesystem (ext4/f2fs/erofs) dijalankan beneran (`kitchen image convert`): folder hasil unpack di-build ke image tujuan; image diekstrak dulu (ext4 via `debugfs rdump`, erofs via `fsck.erofs --extract`). Ekstraksi image f2fs belum didukung (butuh mount root). Dites dengan tool stub + image tiruan; tool asli (make_ext4fs/mkfs.erofs/mkfs.f2fs) tidak ada di VM ini, jadi kalau belum terpasang tool gagal jelas dengan cara install.
 - **Magisk patch penuh tidak bisa dilakukan tool ini.** `kitchen magisk patch` (Jalur B) hanya menjalankan `magiskboot unpack` — patch penuh butuh aplikasi Magisk di HP; yang tool ini bisa verifikasi adalah `magisk_patched.img` hasil aplikasi itu (Jalur A).
 - **Patch mock location bisa disalahgunakan untuk fake GPS** (misalnya di aplikasi ojol) — itu melanggar aturan Gojek/Grab dan akun driver bisa kena suspend/putus. Pengguna sudah diperingatkan; risiko pemakaian ada di pengguna.
 - **Selalu pegang firmware STOK dengan model persis sebelum flash, dan tes pertama di HP TES, bukan HP harian.** Flash bisa menghapus data dan — kalau langkah dilewati — membuat HP bootloop.

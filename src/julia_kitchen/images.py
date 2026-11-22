@@ -95,6 +95,9 @@ class BootInfo:
     os_version: int = 0
     name: str = ""
     cmdline: str = ""
+    signature_size: int = 0
+    trailer_size: int = 0
+    trailer_sha256: str = ""
     payloads: dict = field(default_factory=dict)  # nama -> sha256
 
     def to_dict(self) -> dict:
@@ -110,8 +113,56 @@ class BootInfo:
             "os_version": self.os_version,
             "name": self.name,
             "cmdline": self.cmdline,
+            "signature_size": self.signature_size,
+            "trailer_size": self.trailer_size,
+            "trailer_sha256": self.trailer_sha256,
             "payloads": self.payloads,
         }
+
+
+def _try_parse_boot_header_v3(data: bytes) -> dict | None:
+    """Parse header boot.img v3/v4 (layout AOSP boot_img_hdr_v3).
+
+    Layout v3/v4 berubah total dari v0-v2: tidak ada field alamat dan
+    tidak ada page_size (tetap 4096); urutan sesudah magic adalah
+    kernel_size, ramdisk_size, os_version, header_size, reserved[4],
+    header_version, cmdline[1536] (v4 tambah signature_size di offset 1580).
+    Kembalikan dict seperti _parse_boot_header, atau None kalau bukan v3/v4.
+    """
+    if len(data) < 1580:
+        return None
+    header_version = struct.unpack_from("<I", data, 40)[0]
+    if header_version not in (3, 4):
+        return None
+    kernel_size, ramdisk_size, os_version, header_size = struct.unpack_from(
+        "<IIII", data, 8
+    )
+    reserved = struct.unpack_from("<IIII", data, 24)
+    if header_size < 1580 or header_size > 4096:
+        return None
+    if any(reserved):
+        return None
+    if kernel_size == 0 or kernel_size > len(data):
+        return None
+    if ramdisk_size > len(data):
+        return None
+    cmdline = data[44:44 + 1536].split(b"\x00")[0].decode("utf-8", "replace")
+    signature_size = 0
+    if header_version == 4:
+        signature_size = struct.unpack_from("<I", data, 1580)[0]
+        if signature_size > len(data):
+            return None
+    return {
+        "kernel_size": kernel_size, "kernel_addr": 0,
+        "ramdisk_size": ramdisk_size, "ramdisk_addr": 0,
+        "second_size": 0, "second_addr": 0,
+        "tags_addr": 0, "page_size": 4096,
+        "header_version": header_version, "os_version": os_version,
+        "name": "", "cmdline": cmdline,
+        "extra_cmdline": "",
+        "recovery_dtbo_size": 0, "dtb_size": 0,
+        "header_size": header_size, "signature_size": signature_size,
+    }
 
 
 def _parse_boot_header(data: bytes) -> dict:
@@ -123,7 +174,13 @@ def _parse_boot_header(data: bytes) -> dict:
      os_version_field, name_b, cmdline_b, _id) = fields
     name = name_b.split(b"\x00")[0].decode("utf-8", "replace")
     cmdline = cmdline_b.split(b"\x00")[0].decode("utf-8", "replace")
+    # Header v3/v4: posisi page_size v0 berisi 0 (reserved). Coba parse
+    # sebagai v3/v4 dulu sebelum menyerah — semua perangkat Android 12+
+    # (termasuk spesn) memakai header v3/v4.
     if page_size == 0 or page_size & (page_size - 1):
+        v3 = _try_parse_boot_header_v3(data)
+        if v3 is not None:
+            return v3
         raise KitchenError(f"page_size boot.img tidak valid: {page_size}")
     if header_version > 2:
         raise KitchenError(
@@ -171,14 +228,18 @@ def parse_boot_image(path: str | Path) -> BootInfo:
         os_version=header["os_version"],
         name=header["name"],
         cmdline=(header["cmdline"] + " " + header["extra_cmdline"]).strip(),
+        signature_size=header.get("signature_size", 0),
     )
     # Verifikasi payload bisa dibaca sesuai ukuran header.
     offset = header["page_size"]
-    for key, size in (
+    items = [
         ("kernel", header["kernel_size"]),
         ("ramdisk", header["ramdisk_size"]),
         ("second", header["second_size"]),
-    ):
+    ]
+    if header["header_version"] == 4 and header.get("signature_size", 0):
+        items.append(("signature", header["signature_size"]))
+    for key, size in items:
         if size:
             chunk = data[offset:offset + size]
             if len(chunk) != size:
@@ -188,11 +249,24 @@ def parse_boot_image(path: str | Path) -> BootInfo:
                 )
             info.payloads[key] = _sha256(chunk)
         offset += _align(size, header["page_size"])
+    # v3/v4: sisa file sesudah payload terakhir adalah trailer — biasanya
+    # vbmeta tertanam + footer AVB ("AVBf"). Dicatat hash-nya supaya
+    # repack bisa memverifikasi trailer tidak berubah/hilang.
+    if header["header_version"] >= 3:
+        info.trailer_size = max(0, len(data) - offset)
+        if info.trailer_size:
+            info.trailer_sha256 = _sha256(data[offset:])
     return info
 
 
 def unpack_boot_image(path: str | Path, out_dir: str | Path) -> BootInfo:
-    """Unpack boot.img ke folder: kernel, ramdisk, second + header.json."""
+    """Unpack boot.img ke folder: kernel, ramdisk, second + header.json.
+
+    v3/v4: signature (v4) ikut diekstrak; sisa file sesudah payload
+    terakhir (trailer — biasanya vbmeta tertanam + footer AVB) disimpan
+    apa adanya di file ``trailer`` supaya repack bisa mengembalikannya
+    byte-identik.
+    """
     path = Path(path)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -200,17 +274,86 @@ def unpack_boot_image(path: str | Path, out_dir: str | Path) -> BootInfo:
     header = _parse_boot_header(data)
     info = parse_boot_image(path)
     offset = header["page_size"]
-    for key, size in (
+    items = [
         ("kernel", header["kernel_size"]),
         ("ramdisk", header["ramdisk_size"]),
         ("second", header["second_size"]),
-    ):
+    ]
+    if header["header_version"] == 4 and header.get("signature_size", 0):
+        items.append(("signature", header["signature_size"]))
+    for key, size in items:
         if size:
             (out_dir / key).write_bytes(data[offset:offset + size])
         offset += _align(size, header["page_size"])
+    trailer_size = max(0, len(data) - offset)
+    if trailer_size:
+        trailer = data[offset:]
+        (out_dir / "trailer").write_bytes(trailer)
+        header["trailer_size"] = trailer_size
+        header["trailer_sha256"] = _sha256(trailer)
+    else:
+        header["trailer_size"] = 0
+        header["trailer_sha256"] = ""
     (out_dir / "header.json").write_text(
         json.dumps(header, indent=2, sort_keys=True), encoding="utf-8"
     )
+    return info
+
+
+def _repack_boot_image_v3(unpacked_dir: Path, out_path: Path,
+                          header: dict, page: int) -> BootInfo:
+    """Repack boot.img header v3/v4 (page_size tetap 4096).
+
+    Trailer (vbmeta tertanam + footer AVB) dikembalikan byte-identik.
+    Footer AVB memuat offset absolut vbmeta — kalau ukuran payload
+    berubah, footer jadi basi: gagal keras daripada menghasilkan
+    boot.img yang kelihatannya jadi tapi tidak bisa boot.
+    """
+    payloads: dict[str, bytes] = {}
+    for key in ("kernel", "ramdisk", "signature"):
+        file = unpacked_dir / key
+        payloads[key] = file.read_bytes() if file.is_file() else b""
+    trailer_file = unpacked_dir / "trailer"
+    trailer = trailer_file.read_bytes() if trailer_file.is_file() else b""
+    if trailer and (
+        len(payloads["kernel"]) != int(header["kernel_size"])
+        or len(payloads["ramdisk"]) != int(header["ramdisk_size"])
+        or len(payloads["signature"]) != int(header.get("signature_size", 0))
+    ):
+        raise KitchenError(
+            "Repack v3/v4 ditolak: ukuran payload berubah sedangkan image "
+            "ini punya trailer (vbmeta tertanam + footer AVB) yang memuat "
+            "offset absolut — footer akan basi. Kembalikan ukuran payload "
+            "semula, atau repack dengan magiskboot."
+        )
+    header_bytes = bytearray(page)
+    struct.pack_into(
+        "<8sIIII", header_bytes, 0,
+        BOOT_MAGIC,
+        len(payloads["kernel"]), len(payloads["ramdisk"]),
+        int(header.get("os_version", 0)),
+        int(header.get("header_size", 1580)),
+    )
+    # reserved[4] @24..39 tetap nol.
+    struct.pack_into("<I", header_bytes, 40, int(header["header_version"]))
+    cmdline = header.get("cmdline", "").encode("utf-8")[:1535]
+    header_bytes[44:44 + len(cmdline)] = cmdline
+    if int(header["header_version"]) == 4:
+        struct.pack_into("<I", header_bytes, 1580, len(payloads["signature"]))
+    blob = bytes(header_bytes)
+    for key in ("kernel", "ramdisk", "signature"):
+        blob += payloads[key]
+        blob += b"\x00" * (_align(len(payloads[key]), page) - len(payloads[key]))
+    blob += trailer
+    out_path.write_bytes(blob)
+    info = parse_boot_image(out_path)
+    for key, data in payloads.items():
+        if data and info.payloads.get(key) != _sha256(data):
+            raise KitchenError(f"Verifikasi repack gagal: payload {key} berubah")
+    if trailer and info.trailer_sha256 != header.get("trailer_sha256", ""):
+        raise KitchenError(
+            "Verifikasi repack gagal: trailer (vbmeta/footer AVB) berubah"
+        )
     return info
 
 
@@ -231,6 +374,8 @@ def repack_boot_image(unpacked_dir: str | Path, out_path: str | Path) -> BootInf
         )
     header = json.loads(header_path.read_text(encoding="utf-8"))
     page = int(header["page_size"])
+    if int(header["header_version"]) >= 3:
+        return _repack_boot_image_v3(unpacked_dir, out_path, header, page)
     payloads: dict[str, bytes] = {}
     for key in ("kernel", "ramdisk", "second"):
         file = unpacked_dir / key
@@ -260,6 +405,10 @@ def repack_boot_image(unpacked_dir: str | Path, out_path: str | Path) -> BootInf
     for key in ("kernel", "ramdisk", "second"):
         blob += payloads[key]
         blob += b"\x00" * (_align(len(payloads[key]), page) - len(payloads[key]))
+    # Trailer (mis. DTB di v2) dikembalikan apa adanya — dulu hilang.
+    trailer_file = unpacked_dir / "trailer"
+    if trailer_file.is_file():
+        blob += trailer_file.read_bytes()
     out_path.write_bytes(blob)
     # Verifikasi: parse ulang + cocokkan hash payload.
     info = parse_boot_image(out_path)
@@ -399,6 +548,13 @@ def repack_dtbo_image(unpacked_dir: str | Path, out_path: str | Path) -> DtboInf
 VBMETA_MAGIC = b"AVB0"
 VBMETA_HEADER_SIZE = 256
 VBMETA_FLAGS_OFFSET = 120  # dari AvbVBMetaImageHeader (AOSP libavb)
+# PENTING: semua field multi-byte AVB disimpan BIG-ENDIAN (libavb).
+# Versi lama kode ini memakai little-endian: parse memberi angka ngawur
+# untuk field bukan-nol, dan patch menulis flag 0x03 sebagai byte
+# 03 00 00 00 — bootloader yang membaca big-endian melihat 0x03000000,
+# BUKAN flag disable verity/verification. Bug ini ditemukan 22 Nov 2026
+# saat memeriksa vbmeta.img spesn (flags=0 kebetulan terbaca benar di
+# kedua endianness, jadi bugnya tidak terlihat dari nilai flags saja).
 FLAG_HASHTREE_DISABLED = 1 << 0      # --disable-verity
 FLAG_VERIFICATION_DISABLED = 1 << 1  # --disable-verification
 
@@ -434,10 +590,10 @@ def parse_vbmeta_image(path: str | Path) -> VbmetaInfo:
     data = path.read_bytes()
     if len(data) < VBMETA_HEADER_SIZE or data[:4] != VBMETA_MAGIC:
         raise KitchenError("Bukan vbmeta.img (magic AVB0 tidak ditemukan)")
-    major, minor = struct.unpack_from("<II", data, 4)
-    algorithm = struct.unpack_from("<I", data, 28)[0]
-    rollback_index = struct.unpack_from("<Q", data, 112)[0]
-    flags = struct.unpack_from("<I", data, VBMETA_FLAGS_OFFSET)[0]
+    major, minor = struct.unpack_from(">II", data, 4)
+    algorithm = struct.unpack_from(">I", data, 28)[0]
+    rollback_index = struct.unpack_from(">Q", data, 112)[0]
+    flags = struct.unpack_from(">I", data, VBMETA_FLAGS_OFFSET)[0]
     release = data[128:176].split(b"\x00")[0].decode("utf-8", "replace")
     return VbmetaInfo(
         path=path,
@@ -475,7 +631,7 @@ def patch_vbmeta_image(
     if disable_verification:
         new_flags |= FLAG_VERIFICATION_DISABLED
     data = bytearray(path.read_bytes())
-    struct.pack_into("<I", data, VBMETA_FLAGS_OFFSET, new_flags)
+    struct.pack_into(">I", data, VBMETA_FLAGS_OFFSET, new_flags)
     target = Path(out_path) if out_path else path
     target.write_bytes(bytes(data))
     # Verifikasi sesudah patch: baca ulang dari file hasil.

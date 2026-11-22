@@ -6,7 +6,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 
 - Tabel fitur MIO-KITCHEN: thread XDA **"MIO-KITCHEN-[GUI-Android-Rom-Tool]-[V4.1.5]"** (https://xdaforums.com/t/mio-kitchen-windows-linux-macos-android-free-android-rom-tool-v3-2-0.4642850/) dan update V4.2.0 di thread yang sama. Status Mio di bawah memakai tabel V4.1.5; kalau V4.2.0 berbeda, dicatat.
 - Repo MIO-KITCHEN: https://github.com/ColdWindScholar/MIO-KITCHEN-SOURCE (rilis: https://github.com/ColdWindScholar/MIO-KITCHEN-SOURCE/releases).
-- Status Julia Kitchen: dicek langsung dari `src/julia_kitchen/*.py`, `tests/`, dan hasil `pytest` (26 passed).
+- Status Julia Kitchen: dicek langsung dari `src/julia_kitchen/*.py`, `tests/`, dan hasil `pytest` (86 passed).
 
 ## Arti status
 
@@ -27,7 +27,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | ROM extraction automatically | ✓ | 🟡 | `kitchen unpack <zip/tar/folder> <dest>` + `scan_rom`. Ada di CLI+GUI, belum ada tes pytest khusus. |
 | Customizable bash scripts | ✓ (bahkan support python script) | 🟡 | `kitchen plugin run <project> <script.py/.sh>` + `plugin list`. Ada, belum ada tes pytest khusus. |
 | Debloater | "Supporting" (v4.1.5) / ✓ (v4.2.0) | ✅ | `kitchen debloat list/remove` + tab Debloat. **9 tes lolos**: list, remove, backup, perlindungan kritis (atomic), dry-run, final-check warning. Tambahan dari Mio: daftar kritis + backup + laporan JSON + peringatan final-check. |
-| Unpack/Repack boot.img | ✓ | 🟡 | Pure Python (header klasik `ANDROID!` v0–v2): `kitchen boot info/unpack/repack/patch`. Ada, belum ada tes pytest khusus. |
+| Unpack/Repack boot.img | ✓ | ✅ | Pure Python (header `ANDROID!` v0–v4 + trailer vbmeta/footer AVB): `kitchen boot info/unpack/repack/patch`. **6 tes lolos** (roundtrip v3/v4 sintetis byte-identik + tolak payload berubah + regresi v0); roundtrip boot.img v3 asli (Redmi Note 11, spesn) terverifikasi byte-identik 22 Nov 2026. |
 | Dtb extraction | "Supporting" | ❌ | Tidak ada ekstraksi DTB di v1 (yang ada: DTBO, lihat bawah). |
 | Unpack/Repack dtbo.img | ✓ (di CRB; di tabel Mio tercakup "Build image") | 🟡 | Pure Python: `kitchen dtbo info/unpack/repack`. Ada, belum ada tes pytest khusus. |
 | SAMSUNG ROM DISARM | "Supporting" | ❌ | Hanya disebut di docstring `images.py` sebagai rencana wrapper — **tidak ada fungsi / CLI-nya di v1**. |
@@ -41,7 +41,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | RockChip second image | ✓ | ❌ | Tidak ada di v1. |
 | Pac image unpack | ✓ | ❌ | Tidak ada di v1. |
 | Magisk patch | ✓ (di CRB) | ✅ | **Opsional, dipisah total dari alur utama.** Jalur A (`kitchen magisk use-patched`): verifikasi `magisk_patched.img` dari aplikasi Magisk (header valid, kernel tidak berubah, ramdisk berubah) + catat ke manifest — **dites** (valid/invalid/identik/kernel berubah/ramdisk sama/file rusak/v3). Jalur B (`kitchen magisk patch`): jalankan `magiskboot unpack` + cek APK ZIP — **dites pakai stub magiskboot**; hasilnya selalu `patched: false` (jujur: patch penuh tetap butuh aplikasi Magisk). Flash-plan `--magisk-boot` menampilkan langkah root terpisah + peringatan — **dites**. Penjaga di tes: alur utama (pipeline/final-check) tidak menyebut Magisk. **Belum dites di HP nyata.** |
-| VBMeta tool | ✓ (di CRB) | 🟡 | Pure Python: `kitchen vbmeta info/patch` (flag disable verity + verification). Ada, belum ada tes pytest khusus. |
+| VBMeta tool | ✓ (di CRB) | ✅ | Pure Python: `kitchen vbmeta info/patch` (flag disable verity + verification, big-endian — bug little-endian diperbaiki 22 Nov 2026). **4 tes lolos** (parse big-endian + tulis flag + idempotent). |
 | TAR file manager | ✓ (di CRB) | 🟡 | `kitchen tar list/extract/create` (pure Python). Ada, belum ada tes pytest khusus. |
 | Log untuk semua task | ✓ (di CRB) | 🟡 | Panel Log di GUI + keluaran JSON di CLI. Ada, belum ada tes pytest khusus. |
 | Support Ext4 / F2FS / EroFS | ✓ (di CRB) | ✅ | `kitchen image convert` **menjalankan konversi beneran** (folder → image; image → ekstrak dulu via debugfs/fsck.erofs, lalu build; f2fs dua langkah mkfs.f2fs + sload.f2fs supaya isinya ikut masuk). **26 tes lolos** (tool stub + image tiruan; ekstraksi ext4 teruji dengan debugfs asli). Batasan jujur: tool asli (make_ext4fs/mkfs.erofs/mkfs.f2fs) tidak ada di VM ini — kalau tidak terpasang, gagal jelas (ToolMissing + cara install); ekstraksi image f2fs butuh mount root (belum di v1); belum dites di image ROM nyata. |
@@ -52,7 +52,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 
 | Fitur | Status v1 | Keterangan |
 |---|---|---|
-| **Patch mock location A/B/C di `services.jar`** | ✅ | **10 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). Catatan: di CRB, patch mock location ada sebagai fitur premium/berbayar (bos pernah pakai) — jadi pembeda ini berlaku terhadap Mio, bukan terhadap CRB. |
+| **Patch mock location A/B/C di `services.jar`** | ✅ | **13 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). Catatan: di CRB, patch mock location ada sebagai fitur premium/berbayar (bos pernah pakai) — jadi pembeda ini berlaku terhadap Mio, bukan terhadap CRB. |
 | **Verifikasi patch gagal keras** | ✅ | `kitchen verify` menghitung sisa panggilan `setIsFromMockProvider` — harus nol setelah Patch A. Kalau kelas target tidak ditemukan, patch gagal (`PatchFailed`), tidak pernah silent no-op. Dites (termasuk fixture negatif + fixture pra-12). |
 | **Final check — aturan keras boot+vbmeta** | 🟡 | `kitchen final-check` / `pipeline` menolak lanjut kalau ROM oprek belum dipatch boot + vbmeta (hasil ditandai **TIDAK AMAN DI-FLASH**). Logikanya ada; yang dites pytest baru jalur peringatan debloat kritis — jalur boot/vbmeta belum ada tes pytest khusus. |
 | **Rencana flash + checklist keselamatan** | 🟡 | `kitchen flash-plan` mencetak perintah fastboot (`--disable-verity --disable-verification`) + checklist (firmware stok, HP tes, bootloader unlock, baterai >50%, dst). Tool **tidak me-flash sendiri**. Ada, belum ada tes pytest khusus. |

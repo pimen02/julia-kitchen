@@ -16,6 +16,8 @@ htmlcov/
 
 # Julia Kitchen — hasil kerja (jangan commit ROM / jar / image)
 projects/
+work/
+roms/
 *.jar
 *.img
 *.odex

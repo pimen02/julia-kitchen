@@ -354,10 +354,11 @@ def patch_boot_file(
 ) -> dict:
     """Patch boot.img (unpack -> verifikasi -> repack).
 
-    v1: boot.img klasik di-unpack dan di-repack ulang lewat parser murni
-    (membuktikan roundtrip-nya benar). Perubahan isi ramdisk/kernel
-    dilakukan pengguna di folder unpack di antara kedua langkah itu —
-    fungsi ini menyediakan kedua langkah + verifikasi hash-nya.
+    boot.img di-unpack dan di-repack ulang lewat parser murni
+    (membuktikan roundtrip-nya benar, termasuk header v3/v4 + trailer
+    vbmeta/footer AVB). Perubahan isi ramdisk/kernel dilakukan pengguna
+    di folder unpack di antara kedua langkah itu — fungsi ini menyediakan
+    kedua langkah + verifikasi hash-nya.
     """
     boot_img = Path(boot_img)
     from .rom import detect_file_type
