@@ -75,12 +75,21 @@ def build_flash_plan(
     vbmeta_patched: bool = False,
     services_patched: bool = False,
     slot: str = "",
+    magisk_boot: str = "",
 ) -> FlashPlan:
     """Bangun rencana flash dari partisi yang ada.
 
     ``partitions`` memetakan nama partisi -> path file image
     (mis. {"vbmeta": "vbmeta.img", "boot": "boot.img", "super": "super.img"}).
+
+    ``magisk_boot`` (opsional, eksplisit): path magisk_patched.img yang
+    sudah terverifikasi. Kalau diisi, perintah flash boot diganti dengan
+    image Magisk itu — sebagai LANGKAH OPSIONAL TERPISAH dengan peringatan
+    root sendiri. Tanpa parameter ini, rencana flash tidak pernah
+    menyentuh Magisk.
     """
+    from .magisk import MAGISK_FLASH_WARNING, magisk_flash_command
+
     plan = FlashPlan(device=device, checklist=list(SAFETY_CHECKLIST))
     modified = services_patched or "system" in partitions or "super" in partitions
     if modified and not (boot_patched and vbmeta_patched):
@@ -92,6 +101,13 @@ def build_flash_plan(
         plan.safe_to_flash = False
     else:
         plan.safe_to_flash = True
+
+    if magisk_boot:
+        plan.warnings.append(MAGISK_FLASH_WARNING)
+        plan.checklist.append(
+            "Magisk (ROOT, opsional): boot.img STOK sudah dipegang untuk "
+            "balik lagi — flash magisk_patched.img membuat HP ter-root."
+        )
 
     slot_arg = f" --slot {slot}" if slot else ""
     # vbmeta dulu: matikan verifikasi sebelum partisi lain di-flash.
@@ -106,7 +122,13 @@ def build_flash_plan(
             f"{partitions['vbmeta_a']} --disable-verity --disable-verification"
         )
     for name in ("boot", "vendor_boot", "recovery", "dtbo", "super", "system", "vendor"):
-        if name in partitions:
+        if name not in partitions:
+            continue
+        if name == "boot" and magisk_boot:
+            plan.commands.append(magisk_flash_command(magisk_boot, slot))
+        else:
             plan.commands.append(f"fastboot flash {name}{slot_arg} {partitions[name]}")
+    if magisk_boot and "boot" not in partitions:
+        plan.commands.append(magisk_flash_command(magisk_boot, slot))
     plan.commands.append("fastboot reboot")
     return plan

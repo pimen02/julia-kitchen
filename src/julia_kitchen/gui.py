@@ -34,6 +34,7 @@ from .kitchen import (
     final_check,
     load_manifest,
     mark_debloated,
+    mark_magisk_patched,
     patch_boot_file,
     patch_smali_folder,
     patch_vbmeta_file,
@@ -358,16 +359,29 @@ class KitchenApp(tk.Tk):
             wraplength=820, justify=tk.LEFT,
         ).pack(fill=tk.X, padx=8, pady=6)
 
-        magisk_frame = ttk.LabelFrame(tab, text="Magisk — TERPISAH, buat root (bukan alur utama)")
+        magisk_frame = ttk.LabelFrame(tab, text="Magisk — OPSIONAL, buat root (TERPISAH, bukan alur utama)")
         magisk_frame.pack(fill=tk.X, padx=8, pady=6)
         ttk.Label(
             magisk_frame,
-            text="PERINGATAN: Magisk patch boot membuat HP ter-root. Jangan "
-                 "campur dengan alur ROM tanpa root di atas.",
+            text="PERINGATAN: Magisk = root. HP jadi ter-root, aplikasi bank / "
+                 "Play Integrity bisa bermasalah, dan image yang salah bisa "
+                 "bikin bootloop. Jangan campur dengan alur ROM tanpa root "
+                 "di atas — Magisk hanya jalan kalau kamu tekan tombol di "
+                 "sini dan konfirmasi risikonya.",
             wraplength=820, justify=tk.LEFT, foreground="red",
         ).pack(fill=tk.X, padx=6, pady=4)
-        ttk.Button(magisk_frame, text="Info Magisk Patch (apa yang dibutuhkan)",
-                   command=self._on_magisk_info).pack(anchor=tk.W, padx=6, pady=6)
+        _, self.magisk_patched = self._entry_row(magisk_frame, "magisk_patched.img (dari aplikasi Magisk)")
+        self._browse_buttons(magisk_frame, self.magisk_patched)
+        _, self.magisk_apk = self._entry_row(magisk_frame, "APK Magisk (untuk Jalur B — sebagian)")
+        self._browse_buttons(magisk_frame, self.magisk_apk)
+        mbtns = ttk.Frame(magisk_frame)
+        mbtns.pack(fill=tk.X, padx=6, pady=6)
+        ttk.Button(mbtns, text="Info risiko Magisk",
+                   command=self._on_magisk_info).pack(side=tk.LEFT, padx=2)
+        ttk.Button(mbtns, text="Verifikasi magisk_patched.img (Jalur A)",
+                   command=self._on_magisk_verify).pack(side=tk.LEFT, padx=2)
+        ttk.Button(mbtns, text="Patch via magiskboot — sebagian (Jalur B)",
+                   command=self._on_magisk_patch).pack(side=tk.LEFT, padx=2)
 
     def _on_boot_info(self) -> None:
         path = self.boot_img.get()
@@ -422,9 +436,63 @@ class KitchenApp(tk.Tk):
         self.run_in_thread("Patch vbmeta", lambda: str(patch_vbmeta_file(path, out or None, project)))
 
     def _on_magisk_info(self) -> None:
-        messagebox.showinfo("Magisk patch", images.MAGISK_WARNING +
-                            "\n\nPatch Magisk penuh butuh aplikasi Magisk di HP — "
-                            "tidak bisa hanya dengan magiskboot. Lihat README.")
+        from .magisk import MAGISK_RISKS
+
+        messagebox.showinfo("Magisk — risiko root", images.MAGISK_WARNING +
+                            "\n\n" + MAGISK_RISKS)
+
+    def _magisk_confirm(self) -> bool:
+        from .magisk import MAGISK_CONFIRM_TEXT
+
+        return messagebox.askyesno(
+            "Konfirmasi root — Magisk",
+            images.MAGISK_WARNING + "\n\n" + MAGISK_CONFIRM_TEXT +
+            "\n\nLanjutkan?",
+        )
+
+    def _on_magisk_verify(self) -> None:
+        from .magisk import verify_magisk_patched
+
+        stock, patched = self.boot_img.get(), self.magisk_patched.get()
+        project = self.boot_project.get().strip() or None
+        if not stock or not patched:
+            messagebox.showwarning(
+                "Belum lengkap",
+                "Isi dulu boot.img stok (baris atas) dan magisk_patched.img "
+                "(dari aplikasi Magisk).")
+            return
+        if not self._magisk_confirm():
+            return
+
+        def _do() -> str:
+            result = verify_magisk_patched(stock, patched)
+            if project:
+                mark_magisk_patched(project, stock, patched, result)
+            return str(result)
+
+        self.run_in_thread("Verifikasi magisk_patched.img", _do)
+
+    def _on_magisk_patch(self) -> None:
+        from .magisk import patch_with_magiskboot
+
+        boot, apk = self.boot_img.get(), self.magisk_apk.get()
+        project = self.boot_project.get().strip() or None
+        if not boot or not apk:
+            messagebox.showwarning(
+                "Belum lengkap",
+                "Isi dulu boot.img stok (baris atas) dan APK Magisk.")
+            return
+        if not self._magisk_confirm():
+            return
+        work_dir = (Path(project) / "magisk-work") if project else "magisk-work"
+
+        def _do() -> str:
+            result = patch_with_magiskboot(boot, apk, work_dir)
+            return str(result) + "\n\nPERHATIAN: ini HANYA SEBAGIAN — "
+            "bukan patch Magisk penuh. Lanjutkan lewat aplikasi Magisk "
+            "di HP (lihat still_needed)."
+
+        self.run_in_thread("Patch Magisk via magiskboot (sebagian)", _do)
 
     # -- tab 4: Images ---------------------------------------------------
     def _build_images_tab(self) -> None:
@@ -684,6 +752,15 @@ class KitchenApp(tk.Tk):
         self._browse_buttons(tab, None, self.flash_project)
         _, self.flash_device = self._entry_row(tab, "Perangkat")
         self.flash_device.set("HP target (generik)")
+        _, self.flash_magisk = self._entry_row(tab, "Boot Magisk — OPSIONAL (kosong = tanpa root)")
+        self._browse_buttons(tab, self.flash_magisk)
+        ttk.Label(
+            tab,
+            text="Kalau diisi magisk_patched.img yang sudah terverifikasi, "
+                 "perintah flash boot diganti image Magisk itu — HP jadi "
+                 "ter-root. Kosongkan kalau tidak mau root.",
+            wraplength=820, justify=tk.LEFT, foreground="red",
+        ).pack(fill=tk.X, padx=8, pady=2)
 
         ttk.Button(tab, text="Tampilkan Rencana Flash + Checklist",
                    command=self._on_flash_plan).pack(anchor=tk.W, padx=8, pady=6)
@@ -698,12 +775,18 @@ class KitchenApp(tk.Tk):
     def _on_flash_plan(self) -> None:
         project = self.flash_project.get().strip()
         manifest = load_manifest(project) if project else None
+        magisk_boot = self.flash_magisk.get().strip()
+        if not magisk_boot and manifest and manifest.magisk_patched.get("verified"):
+            magisk_boot = manifest.magisk_patched.get("patched_boot", "")
+        if magisk_boot and not self._magisk_confirm():
+            return
         plan = build_flash_plan(
             {"vbmeta": "vbmeta.img", "boot": "boot.img", "super": "super.img"},
             device=self.flash_device.get() or "HP target (generik)",
             boot_patched=bool(manifest and manifest.boot_patched),
             vbmeta_patched=bool(manifest and manifest.vbmeta_patched),
             services_patched=bool(manifest and manifest.services_patched),
+            magisk_boot=magisk_boot,
         )
         self.log("[Rencana flash]\n" + plan.text())
         if not plan.safe_to_flash:

@@ -266,7 +266,13 @@ fastboot flash boot boot-patched.img
 
 **Catatan jujur soal vbmeta:** mengubah flag pada vbmeta yang ditandatangani akan merusak tanda tangannya — cara ini hanya bermakna dengan **bootloader sudah unlock** (saat itulah verifikasi dilewati). Belum teruji di HP nyata.
 
-**Magisk (ROOT) — dipisah dan diperingatkan.** Ada subcommand `kitchen magisk`, tapi alur utama ROM **tidak pernah** memanggilnya. Fungsi di baliknya pun jujur menolak berpura-pura: patch Magisk penuh tidak bisa dilakukan hanya dengan `magiskboot` — butuh aplikasi Magisk (patch lewat aplikasi, lalu ambil `magisk_patched.img`-nya). Jangan campur patch verifikasi (no-root) dengan patch Magisk (root).
+**Magisk (ROOT) — OPSIONAL, dipisah total dari alur utama.** Alur utama ROM **tidak pernah** memanggil Magisk — Magisk hanya jalan kalau pengguna memilihnya eksplisit (`kitchen magisk` / tombol khusus di tab Boot & VBMeta + dialog konfirmasi + peringatan root).
+
+- **Jalur A — `kitchen magisk use-patched <boot.img stok> <magisk_patched.img> [--project DIR]`:** untuk yang sudah punya `magisk_patched.img` dari aplikasi Magisk di HP. Kitchen memverifikasi file itu (header boot valid, kernel tidak berubah, ramdisk berubah, beda dari stok) lalu mencatatnya di manifest. Ini jalur yang benar-benar bisa jalan hari ini.
+- **Jalur B — `kitchen magisk patch <boot.img> --apk <Magisk.apk>`:** hanya menjalankan langkah yang memang bisa dilakukan `magiskboot` (unpack boot.img). Patch Magisk PENUH tetap butuh aplikasi Magisk di HP — tool ini tidak pernah mengklaim sebaliknya. Kalau `magiskboot` belum terpasang, gagal dengan pesan jelas + cara install.
+- **Flash:** `kitchen flash-plan --magisk-boot <magisk_patched.img>` (atau isi kolom Boot Magisk di tab Flash) mengganti perintah flash boot dengan image Magisk itu, sebagai langkah opsional terpisah dengan peringatan root sendiri.
+
+**Risiko root (baca sebelum pakai):** HP jadi ter-root — aplikasi bank/e-wallet/game bisa menolak jalan, SafetyNet/Play Integrity bisa gagal, garansi bisa hangus, update OTA bisa gagal. Kalau image-nya salah, HP bisa bootloop — selalu pegang `boot.img` STOK untuk balik lagi: `fastboot flash boot boot.img`. Jangan campur patch verifikasi (no-root) dengan patch Magisk (root).
 
 ## Remove bloatware / debloat
 
@@ -341,7 +347,7 @@ Yang **tidak** diklaim sebagai perbaikan (karena belum ada di v1): deodexer, eks
 - **Variasi OEM belum teruji.** Nama/posisi kelas bisa beda di Samsung (One UI), MIUI/HyperOS, dan ROM vendor lain. Patch gagal keras kalau kelas target tidak ditemukan — itu disengaja, supaya tidak silent no-op.
 - **Windows belum dites.** GUI/CLI Windows hanya ditulis dari struktur kode + `run-gui.bat`; yang dites hanya Linux + smoke test GUI di bawah `xvfb-run`.
 - **Boot img klasik saja (pure Python).** Parser boot murni mendukung header `ANDROID!` v0–v2; vendor_boot v3/v4 hanya lewat wrapper `magiskboot`. Super image hanya lewat wrapper `lpunpack`/`lpmake`. Konversi filesystem (ext4/f2fs/erofs) di v1 hanya menyiapkan perintah, belum menjalankan konversi.
-- **Magisk patch penuh tidak bisa dilakukan tool ini.** `kitchen magisk` jujur menolak berpura-pura: butuh aplikasi Magisk di HP.
+- **Magisk patch penuh tidak bisa dilakukan tool ini.** `kitchen magisk patch` (Jalur B) hanya menjalankan `magiskboot unpack` — patch penuh butuh aplikasi Magisk di HP; yang tool ini bisa verifikasi adalah `magisk_patched.img` hasil aplikasi itu (Jalur A).
 - **Patch mock location bisa disalahgunakan untuk fake GPS** (misalnya di aplikasi ojol) — itu melanggar aturan Gojek/Grab dan akun driver bisa kena suspend/putus. Pengguna sudah diperingatkan; risiko pemakaian ada di pengguna.
 - **Selalu pegang firmware STOK dengan model persis sebelum flash, dan tes pertama di HP TES, bukan HP harian.** Flash bisa menghapus data dan — kalau langkah dilewati — membuat HP bootloop.
 

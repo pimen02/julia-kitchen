@@ -26,6 +26,7 @@ from .errors import KitchenError, PatchFailed, ToolMissing
 from .flash import build_flash_plan
 from .kitchen import (
     final_check,
+    mark_magisk_patched,
     mark_patched,
     patch_boot_file,
     patch_services_jar,
@@ -147,9 +148,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path")
     p.add_argument("--out", default=None)
 
-    p = sub.add_parser("magisk", help="Magisk patch boot (ROOT — dipisah dari alur utama)")
-    p.add_argument("boot_img")
-    p.add_argument("--out", default=None)
+    p = sub.add_parser(
+        "magisk",
+        help="Magisk (ROOT, OPSIONAL — dipisah total dari alur utama no-root)",
+        description="Magisk opsional buat yang mau root. Alur utama ROM "
+                    "tidak pernah memanggil subcommand ini.",
+    )
+    p.add_argument("action", choices=["check", "use-patched", "patch"],
+                   help="check: cek magiskboot + risiko | use-patched: "
+                        "verifikasi magisk_patched.img dari aplikasi Magisk "
+                        "(Jalur A) | patch: langkah magiskboot sebagian "
+                        "(Jalur B, bukan patch penuh)")
+    p.add_argument("boot_img", nargs="?",
+                   help="boot.img stok (use-patched) / boot.img yang mau "
+                        "di-unpack (patch)")
+    p.add_argument("patched_img", nargs="?",
+                   help="magisk_patched.img dari aplikasi Magisk (use-patched)")
+    p.add_argument("--apk", default=None, help="APK Magisk (patch)")
+    p.add_argument("--work-dir", default=None, help="Folder kerja unpack (patch)")
+    p.add_argument("--project", default=None,
+                   help="Folder project — catat hasil verifikasi ke manifest")
+    p.add_argument("--i-understand-root-risk", action="store_true",
+                   help="Konfirmasi eksplisit: saya paham Magisk = root "
+                        "(wajib untuk use-patched dan patch)")
 
     p = sub.add_parser("apk", help="APK: decode / build (apktool)")
     p.add_argument("action", choices=["decode", "build"])
@@ -170,6 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--partition", action="append", default=[],
                    help="partisi=file (bisa diulang), mis. --partition boot=boot.img")
     p.add_argument("--project", default=None, help="Folder project (baca manifest)")
+    p.add_argument("--magisk-boot", default=None,
+                   help="OPSIONAL (root): magisk_patched.img yang sudah "
+                        "terverifikasi — perintah flash boot diganti image "
+                        "ini + peringatan root ditampilkan")
 
     p = sub.add_parser("final-check", help="Verifikasi akhir boot+vbmeta sebelum repack")
     p.add_argument("project")
@@ -335,9 +360,62 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "magisk":
+            from .magisk import (
+                MAGISK_CONFIRM_TEXT,
+                check_magisk,
+                patch_with_magiskboot,
+                verify_magisk_patched,
+            )
+
             print(images.MAGISK_WARNING)
-            _out(images.magisk_patch_boot(args.boot_img, args.out or "magisk_patched.img"), as_json)
-            return 0
+            if args.action == "check":
+                result = check_magisk()
+                if args.boot_img:
+                    result["boot_info"] = images.parse_boot_image(
+                        args.boot_img).to_dict()
+                _out(result, as_json)
+                return 0
+            if not args.i_understand_root_risk:
+                return _fail(
+                    "Magisk = root — aksi ini butuh konfirmasi eksplisit. "
+                    "Jalankan lagi dengan --i-understand-root-risk.\n"
+                    + MAGISK_CONFIRM_TEXT
+                )
+            if args.action == "use-patched":
+                if not args.boot_img or not args.patched_img:
+                    return _fail(
+                        "use-patched butuh dua file: "
+                        "kitchen magisk use-patched <boot.img stok> "
+                        "<magisk_patched.img> [--project DIR]"
+                    )
+                result = verify_magisk_patched(args.boot_img, args.patched_img)
+                if args.project:
+                    mark_magisk_patched(
+                        args.project, args.boot_img, args.patched_img, result)
+                _out(result, as_json)
+                if not result["valid"]:
+                    print("HASIL: magisk_patched.img TIDAK VALID — "
+                          "jangan flash file ini.", file=sys.stderr)
+                    return 1
+                print("HASIL: magisk_patched.img valid — dicatat ke "
+                      "manifest (opsional, root)." if args.project else
+                      "HASIL: magisk_patched.img valid.")
+                return 0
+            if args.action == "patch":
+                if not args.boot_img or not args.apk:
+                    return _fail(
+                        "patch butuh --boot dan --apk: kitchen magisk patch "
+                        "<boot.img> --apk <Magisk.apk> [--work-dir DIR]"
+                    )
+                work_dir = args.work_dir or "magisk-work"
+                result = patch_with_magiskboot(
+                    args.boot_img, args.apk, work_dir)
+                _out(result, as_json)
+                print("HASIL: HANYA SEBAGIAN — ini BUKAN patch Magisk penuh. "
+                      "Lanjutkan lewat aplikasi Magisk di HP (lihat "
+                      "still_needed).", file=sys.stderr)
+                return 0
+            return 2
 
         if args.command == "apk":
             if args.action == "decode":
@@ -374,12 +452,18 @@ def main(argv: list[str] | None = None) -> int:
                 from .kitchen import load_manifest
 
                 manifest = load_manifest(args.project)
+            magisk_boot = args.magisk_boot
+            if not magisk_boot and manifest and manifest.magisk_patched.get("verified"):
+                magisk_boot = manifest.magisk_patched.get("patched_boot", "")
+            if magisk_boot:
+                print(images.MAGISK_WARNING)
             plan = build_flash_plan(
                 partitions,
                 device=args.device,
                 boot_patched=bool(manifest and manifest.boot_patched),
                 vbmeta_patched=bool(manifest and manifest.vbmeta_patched),
                 services_patched=bool(manifest and manifest.services_patched),
+                magisk_boot=magisk_boot or "",
             )
             print(plan.text())
             return 0 if plan.safe_to_flash else 1

@@ -40,7 +40,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | AMLogic unpack/repack | Unpack ✓, Repack "Supporting" | ❌ | Tidak ada di v1. |
 | RockChip second image | ✓ | ❌ | Tidak ada di v1. |
 | Pac image unpack | ✓ | ❌ | Tidak ada di v1. |
-| Magisk patch | ✓ (di CRB) | ⚠️ | `kitchen magisk` ada tapi **dipisah dari alur utama dan jujur menolak berpura-pura**: patch Magisk penuh butuh aplikasi Magisk di HP, tidak bisa hanya dengan `magiskboot`. Alur utama ROM (no-root) tidak pernah memanggilnya. |
+| Magisk patch | ✓ (di CRB) | ✅ | **Opsional, dipisah total dari alur utama.** Jalur A (`kitchen magisk use-patched`): verifikasi `magisk_patched.img` dari aplikasi Magisk (header valid, kernel tidak berubah, ramdisk berubah) + catat ke manifest — **dites** (valid/invalid/identik/kernel berubah/ramdisk sama/file rusak/v3). Jalur B (`kitchen magisk patch`): jalankan `magiskboot unpack` + cek APK ZIP — **dites pakai stub magiskboot**; hasilnya selalu `patched: false` (jujur: patch penuh tetap butuh aplikasi Magisk). Flash-plan `--magisk-boot` menampilkan langkah root terpisah + peringatan — **dites**. Penjaga di tes: alur utama (pipeline/final-check) tidak menyebut Magisk. **Belum dites di HP nyata.** |
 | VBMeta tool | ✓ (di CRB) | 🟡 | Pure Python: `kitchen vbmeta info/patch` (flag disable verity + verification). Ada, belum ada tes pytest khusus. |
 | TAR file manager | ✓ (di CRB) | 🟡 | `kitchen tar list/extract/create` (pure Python). Ada, belum ada tes pytest khusus. |
 | Log untuk semua task | ✓ (di CRB) | 🟡 | Panel Log di GUI + keluaran JSON di CLI. Ada, belum ada tes pytest khusus. |

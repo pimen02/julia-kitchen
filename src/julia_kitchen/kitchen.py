@@ -44,6 +44,9 @@ class Manifest:
     notes: list[str] = field(default_factory=list)
     debloated: list[str] = field(default_factory=list)
     critical_removed: bool = False
+    # Magisk (ROOT, opsional, terpisah dari alur utama): hanya diisi
+    # lewat mark_magisk_patched() — alur utama TIDAK PERNAH menulisnya.
+    magisk_patched: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -54,6 +57,7 @@ class Manifest:
             "notes": self.notes,
             "debloated": self.debloated,
             "critical_removed": self.critical_removed,
+            "magisk_patched": self.magisk_patched,
         }
 
     @classmethod
@@ -66,6 +70,7 @@ class Manifest:
             notes=list(data.get("notes", [])),
             debloated=list(data.get("debloated", [])),
             critical_removed=bool(data.get("critical_removed", False)),
+            magisk_patched=dict(data.get("magisk_patched", {}) or {}),
         )
 
 
@@ -98,6 +103,34 @@ def mark_patched(project_dir: str | Path, what: str, note: str = "") -> Manifest
         manifest.vbmeta_patched = True
     if note:
         manifest.notes.append(note)
+    save_manifest(project_dir, manifest)
+    return manifest
+
+
+def mark_magisk_patched(
+    project_dir: str | Path,
+    stock_boot: str | Path,
+    patched_boot: str | Path,
+    verify_result: dict,
+) -> Manifest:
+    """Catat magisk_patched.img yang sudah terverifikasi ke manifest.
+
+    Hanya dipanggil dari jalur Magisk eksplisit (CLI ``magisk
+    use-patched`` / tombol GUI). Alur utama ROM tanpa root TIDAK
+    PERNAH memanggil fungsi ini.
+    """
+    manifest = load_manifest(project_dir)
+    manifest.magisk_patched = {
+        "stock_boot": str(stock_boot),
+        "patched_boot": str(patched_boot),
+        "verified": bool(verify_result.get("valid")),
+        "checks": verify_result.get("checks", []),
+        "warnings": verify_result.get("warnings", []),
+    }
+    manifest.notes.append(
+        "Magisk (ROOT, opsional): magisk_patched.img terverifikasi — "
+        "HP akan ter-root kalau image ini di-flash."
+    )
     save_manifest(project_dir, manifest)
     return manifest
 
