@@ -2,7 +2,7 @@
 
 **Kitchen ROM Android untuk PC (Linux + Windows) — versi sempurna dari MIO-KITCHEN, ditambah patch mock location.**
 
-Julia Kitchen adalah aplikasi desktop untuk membongkar, mengoprek, dan membangun ulang ROM Android — ala MIO-KITCHEN / CRB Android Kitchen — dengan satu pembeda utama yang tidak dimiliki keduanya: **patch mock location di level sistem, lewat ROM, tanpa root**.
+Julia Kitchen adalah aplikasi desktop untuk membongkar, mengoprek, dan membangun ulang ROM Android — ala MIO-KITCHEN / CRB Android Kitchen — dengan satu pembeda utama dari MIO-KITCHEN: **patch mock location di level sistem, lewat ROM, tanpa root** (di CRB, fitur ini ada sebagai fitur premium/berbayar — bos pernah pakai).
 
 Konsepnya (sesuai keputusan 13 Nov 2026): edit `/system/framework/services.jar` di dalam ROM, build ulang, lalu flash ROM hasil build ke HP target. **Tanpa root, tanpa Magisk di alur utama.** Patch boot/vbmeta hanya untuk mematikan verifikasi supaya `services.jar` hasil edit mau di-load.
 
@@ -324,7 +324,7 @@ Dokumen debloat lengkap: [docs/DEBLOAT.md](docs/DEBLOAT.md).
 
 Perbandingan lengkap ada di [docs/FEATURES.md](docs/FEATURES.md). Yang di bawah ini **hanya klaim yang benar-benar ada implementasi + tesnya di v1** — selebihnya tidak diklaim.
 
-1. **Patch mock location A/B/C — tidak ada di MIO-KITCHEN maupun CRB.** Ini pembeda utama Julia Kitchen: patch `services.jar` level sistem (tanpa root) untuk Android 12–15, dengan verifikasi gagal-keras. Di Mio, fitur ini tidak ada sama sekali.
+1. **Patch mock location A/B/C — tidak ada di MIO-KITCHEN; di CRB ada sebagai fitur premium/berbayar (bos pernah pakai).** Ini pembeda utama Julia Kitchen dari Mio: patch `services.jar` level sistem (tanpa root) untuk Android 12–15, dengan verifikasi gagal-keras. Di Mio, fitur ini tidak ada sama sekali.
 2. **Aturan keras boot + vbmeta ditegakkan otomatis.** Di Mio/CRB, patch boot/vbmeta adalah tool manual yang bisa kelewat. Di Julia Kitchen, `final-check` dan `pipeline` menolak lanjut dan `flash-plan` menandai hasil **TIDAK AMAN DI-FLASH** kalau ROM oprek belum dipatch boot + vbmeta — mencegah bootloop karena langkah kelewat.
 3. **Deteksi versi lebih luas.** Tabel XDA MIO-KITCHEN tertulis support Android 10–13. Julia Kitchen mendeteksi API 28–37 (Android 9–17) dari `build.prop` dan membedakan layout mock 12+ vs pra-12 — dites lewat fixture (bukan ROM nyata, lihat Batasan).
 4. **Debloat yang dites + aman.** Pada tabel XDA MIO-KITCHEN v4.1.5, debloat masih berstatus "Supporting" (belum selesai); di v4.2.0 tertulis ✓. Julia Kitchen menyamainya **dengan tambahan yang dites**: perlindungan aplikasi kritis (tolak tanpa konfirmasi, atomic), backup + laporan JSON, dry-run, dan peringatan debloat kritis di final check.

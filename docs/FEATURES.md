@@ -48,11 +48,11 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | Output formats (img / new.dat / new.dat.br / lz4.tar) | ✓ (di CRB) | ❌ | Tidak ada pilihan format output di v1. |
 | Format khusus lain (kdz, ozip/ofp, PAC, MTK port, sdat, dtc, logo, payload) | ✓ (di CRB/Mio, sebagian) | ❌ | Hanya disebut di docstring `images.py` — **tidak ada fungsi / CLI-nya di v1**. |
 
-## 2. Fitur yang HANYA ada di Julia Kitchen (tidak ada di Mio/CRB)
+## 2. Fitur yang HANYA ada di Julia Kitchen (tidak ada di Mio)
 
 | Fitur | Status v1 | Keterangan |
 |---|---|---|
-| **Patch mock location A/B/C di `services.jar`** | ✅ | **10 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). |
+| **Patch mock location A/B/C di `services.jar`** | ✅ | **10 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). Catatan: di CRB, patch mock location ada sebagai fitur premium/berbayar (bos pernah pakai) — jadi pembeda ini berlaku terhadap Mio, bukan terhadap CRB. |
 | **Verifikasi patch gagal keras** | ✅ | `kitchen verify` menghitung sisa panggilan `setIsFromMockProvider` — harus nol setelah Patch A. Kalau kelas target tidak ditemukan, patch gagal (`PatchFailed`), tidak pernah silent no-op. Dites (termasuk fixture negatif + fixture pra-12). |
 | **Final check — aturan keras boot+vbmeta** | 🟡 | `kitchen final-check` / `pipeline` menolak lanjut kalau ROM oprek belum dipatch boot + vbmeta (hasil ditandai **TIDAK AMAN DI-FLASH**). Logikanya ada; yang dites pytest baru jalur peringatan debloat kritis — jalur boot/vbmeta belum ada tes pytest khusus. |
 | **Rencana flash + checklist keselamatan** | 🟡 | `kitchen flash-plan` mencetak perintah fastboot (`--disable-verity --disable-verification`) + checklist (firmware stok, HP tes, bootloader unlock, baterai >50%, dst). Tool **tidak me-flash sendiri**. Ada, belum ada tes pytest khusus. |
