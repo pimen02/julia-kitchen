@@ -54,6 +54,8 @@ def detect_file_type(path: str | Path) -> str:
         return "ext4"
     if len(head) >= 1028 and head[1024:1028] == bytes.fromhex("e0f5e1e2"):
         return "erofs"
+    if len(head) >= 1028 and head[1024:1028] == bytes.fromhex("1020f5f2"):
+        return "f2fs"  # magic 0xF2F52010 di offset 1024 (little-endian)
     if tarfile.is_tarfile(path):
         return "tar"
     return "unknown"

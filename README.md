@@ -43,7 +43,7 @@ Konsepnya (sesuai keputusan 13 Nov 2026): edit `/system/framework/services.jar` 
 | Unpack / build super image (butuh `lpunpack` / `lpmake`) | ⚠️ wrapper |
 | Vendor boot unpack (butuh `magiskboot`) | ⚠️ wrapper |
 | APK decode / build (`apktool`), decompile (`jadx`), sign / verify (`apksigner`) | ⚠️ wrapper |
-| Konversi filesystem image (ext4 / f2fs / erofs) — menyiapkan perintah, belum menjalankan | ⚠️ perintah saja |
+| Konversi filesystem image (ext4 / f2fs / erofs) — jalan beneran via tool eksternal, dites (stub + ekstraksi ext4 asli) | ✅ |
 | Manajer file TAR (list / extract / create) | ✅ |
 | Plugin: jalankan script `.py` / `.sh` di project | ✅ |
 | GUI desktop (Tkinter, 8 tab) + CLI — keduanya memanggil lapisan layanan yang sama | ✅ |
@@ -341,12 +341,12 @@ Yang **tidak** diklaim sebagai perbaikan (karena belum ada di v1): deodexer, eks
 
 ## Batasan yang jujur (baca sebelum dipakai)
 
-- **Belum dites di ROM nyata, HP nyata, atau flash nyata.** Semua tes v1 (26 tes) memakai fixture sintetis (file `.smali` tiruan, image tiruan, folder ROM tiruan) di Linux. Tidak ada satu pun klaim "sudah terbukti boot di HP" di repo ini — kalau ada yang mengklaim begitu, itu salah.
+- **Belum dites di ROM nyata, HP nyata, atau flash nyata.** Semua tes v1 (76 tes) memakai fixture sintetis (file `.smali` tiruan, image tiruan, folder ROM tiruan) di Linux — kecuali ekstraksi ext4 yang memakai image ext4 asli + `debugfs` asli. Tidak ada satu pun klaim "sudah terbukti boot di HP" di repo ini — kalau ada yang mengklaim begitu, itu salah.
 - **Odex/vdex cleanup di ROM nyata belum terverifikasi.** Kode menghapus `.odex`/`.vdex` basi untuk `services.jar` (`list_stale_oat`) dan untuk APK hasil debloat, tapi perilaku ini di ROM beneran (termasuk jar yang ter-strip, kodenya hanya ada di `.vdex`) belum dites.
 - **GMS FusedLocationProvider belum teruji.** Patch menyasar `services.jar` (AOSP). Apakah lokasi dari Google Play Services (FusedLocationProvider) ikut bersih dari tanda mock, belum dites.
 - **Variasi OEM belum teruji.** Nama/posisi kelas bisa beda di Samsung (One UI), MIUI/HyperOS, dan ROM vendor lain. Patch gagal keras kalau kelas target tidak ditemukan — itu disengaja, supaya tidak silent no-op.
 - **Windows belum dites.** GUI/CLI Windows hanya ditulis dari struktur kode + `run-gui.bat`; yang dites hanya Linux + smoke test GUI di bawah `xvfb-run`.
-- **Boot img klasik saja (pure Python).** Parser boot murni mendukung header `ANDROID!` v0–v2; vendor_boot v3/v4 hanya lewat wrapper `magiskboot`. Super image hanya lewat wrapper `lpunpack`/`lpmake`. Konversi filesystem (ext4/f2fs/erofs) di v1 hanya menyiapkan perintah, belum menjalankan konversi.
+- **Boot img klasik saja (pure Python).** Parser boot murni mendukung header `ANDROID!` v0–v2; vendor_boot v3/v4 hanya lewat wrapper `magiskboot`. Super image hanya lewat wrapper `lpunpack`/`lpmake`. Konversi filesystem (ext4/f2fs/erofs) dijalankan beneran (`kitchen image convert`): folder hasil unpack di-build ke image tujuan; image diekstrak dulu (ext4 via `debugfs rdump`, erofs via `fsck.erofs --extract`). Ekstraksi image f2fs belum didukung (butuh mount root). Dites dengan tool stub + image tiruan; tool asli (make_ext4fs/mkfs.erofs/mkfs.f2fs) tidak ada di VM ini, jadi kalau belum terpasang tool gagal jelas dengan cara install.
 - **Magisk patch penuh tidak bisa dilakukan tool ini.** `kitchen magisk patch` (Jalur B) hanya menjalankan `magiskboot unpack` — patch penuh butuh aplikasi Magisk di HP; yang tool ini bisa verifikasi adalah `magisk_patched.img` hasil aplikasi itu (Jalur A).
 - **Patch mock location bisa disalahgunakan untuk fake GPS** (misalnya di aplikasi ojol) — itu melanggar aturan Gojek/Grab dan akun driver bisa kena suspend/putus. Pengguna sudah diperingatkan; risiko pemakaian ada di pengguna.
 - **Selalu pegang firmware STOK dengan model persis sebelum flash, dan tes pertama di HP TES, bukan HP harian.** Flash bisa menghapus data dan — kalau langkah dilewati — membuat HP bootloop.

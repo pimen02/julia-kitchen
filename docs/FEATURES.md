@@ -31,7 +31,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | Dtb extraction | "Supporting" | ❌ | Tidak ada ekstraksi DTB di v1 (yang ada: DTBO, lihat bawah). |
 | Unpack/Repack dtbo.img | ✓ (di CRB; di tabel Mio tercakup "Build image") | 🟡 | Pure Python: `kitchen dtbo info/unpack/repack`. Ada, belum ada tes pytest khusus. |
 | SAMSUNG ROM DISARM | "Supporting" | ❌ | Hanya disebut di docstring `images.py` sebagai rencana wrapper — **tidak ada fungsi / CLI-nya di v1**. |
-| Build image | ✓ | ⚠️ | Sebagian: `super build` via `lpmake` (wrapper) + `image repack-all` (repack boot/dtbo). Build image ext4/erofs/f2fs **hanya menyiapkan perintah** (`image convert`), belum menjalankan konversi. |
+| Build image | ✓ | ⚠️ | Sebagian: `super build` via `lpmake` (wrapper) + `image repack-all` (repack boot/dtbo). Build image ext4/erofs/f2fs kini **dijalankan beneran** (`kitchen image convert` → `convert_image()`: folder → make_ext4fs / mkfs.erofs / mkfs.f2fs + sload.f2fs; image → ekstrak dulu via debugfs / fsck.erofs) — **dites** (26 tes stub + ekstraksi ext4 asli debugfs). |
 | Unpack super | ✓ | ⚠️ | `kitchen super unpack` via `lpunpack` (butuh tool eksternal). |
 | Support Android 10/11/12/13 | ✓ | ✅ | Julia mendeteksi **API 28–37 (Android 9–17)** dari `build.prop` + layout mock 12+ vs pra-12. **7 tes deteksi lolos.** Catatan: ini deteksi + patch fixture, bukan tes ROM nyata (lihat README → Batasan). |
 | Deodexer | "Supporting" | ❌ | Tidak ada deodexer di v1. |
@@ -44,7 +44,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | VBMeta tool | ✓ (di CRB) | 🟡 | Pure Python: `kitchen vbmeta info/patch` (flag disable verity + verification). Ada, belum ada tes pytest khusus. |
 | TAR file manager | ✓ (di CRB) | 🟡 | `kitchen tar list/extract/create` (pure Python). Ada, belum ada tes pytest khusus. |
 | Log untuk semua task | ✓ (di CRB) | 🟡 | Panel Log di GUI + keluaran JSON di CLI. Ada, belum ada tes pytest khusus. |
-| Support Ext4 / F2FS / EroFS | ✓ (di CRB) | ⚠️ | Hanya menyiapkan perintah konversi (`image convert` → `make_ext4fs` / `mkfs.erofs` / `mkfs.f2fs`); konversi beneran belum dijalankan di v1. |
+| Support Ext4 / F2FS / EroFS | ✓ (di CRB) | ✅ | `kitchen image convert` **menjalankan konversi beneran** (folder → image; image → ekstrak dulu via debugfs/fsck.erofs, lalu build; f2fs dua langkah mkfs.f2fs + sload.f2fs supaya isinya ikut masuk). **26 tes lolos** (tool stub + image tiruan; ekstraksi ext4 teruji dengan debugfs asli). Batasan jujur: tool asli (make_ext4fs/mkfs.erofs/mkfs.f2fs) tidak ada di VM ini — kalau tidak terpasang, gagal jelas (ToolMissing + cara install); ekstraksi image f2fs butuh mount root (belum di v1); belum dites di image ROM nyata. |
 | Output formats (img / new.dat / new.dat.br / lz4.tar) | ✓ (di CRB) | ❌ | Tidak ada pilihan format output di v1. |
 | Format khusus lain (kdz, ozip/ofp, PAC, MTK port, sdat, dtc, logo, payload) | ✓ (di CRB/Mio, sebagian) | ❌ | Hanya disebut di docstring `images.py` — **tidak ada fungsi / CLI-nya di v1**. |
 

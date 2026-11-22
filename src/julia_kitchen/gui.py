@@ -504,10 +504,23 @@ class KitchenApp(tk.Tk):
         _, self.img_out = self._entry_row(tab, "Output")
         self._browse_buttons(tab, self.img_out)
 
+        fs_row = ttk.Frame(tab)
+        fs_row.pack(fill=tk.X, padx=8, pady=3)
+        ttk.Label(fs_row, text="Filesystem tujuan", width=22, anchor=tk.W).pack(side=tk.LEFT)
+        self.img_to_fs = tk.StringVar(value="ext4")
+        ttk.Combobox(fs_row, textvariable=self.img_to_fs,
+                     values=["ext4", "erofs", "f2fs"], width=10,
+                     state="readonly").pack(side=tk.LEFT, padx=2)
+        self.img_dry_run = tk.BooleanVar(value=False)
+        ttk.Checkbutton(fs_row, text="Dry-run (hanya tampilkan perintah)",
+                        variable=self.img_dry_run).pack(side=tk.LEFT, padx=6)
+
         btns = ttk.Frame(tab)
         btns.pack(fill=tk.X, padx=8, pady=6)
         ttk.Button(btns, text="Deteksi Jenis Image",
                    command=self._on_image_type).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btns, text="Convert Filesystem",
+                   command=self._on_convert_image).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text="Unpack Super (lpunpack)",
                    command=self._on_super_unpack).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text="Repack Semua Image",
@@ -530,6 +543,23 @@ class KitchenApp(tk.Tk):
             messagebox.showwarning("Belum lengkap", "Pilih dulu file image.")
             return
         self.run_in_thread("Deteksi image", lambda: f"{path}: {rom_mod.detect_file_type(path)}")
+
+    def _on_convert_image(self) -> None:
+        path, out = self.img_path.get(), self.img_out.get() or "out.img"
+        if not path:
+            messagebox.showwarning("Belum lengkap", "Pilih dulu file image / folder sistem.")
+            return
+        to_fs = self.img_to_fs.get()
+        if self.img_dry_run.get():
+            plan = images.convert_plan(path, "auto", to_fs, out)
+            self.log("Rencana konversi (dry-run — tidak ada yang dijalankan):")
+            for cmd in plan:
+                self.log("  " + " ".join(cmd))
+            self.set_status("Dry-run convert: selesai.")
+            return
+        self.run_in_thread(
+            f"Convert filesystem ke {to_fs}",
+            lambda: str(images.convert_image(path, "auto", to_fs, out)))
 
     def _on_super_unpack(self) -> None:
         path, out = self.img_path.get(), self.img_out.get()

@@ -131,6 +131,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["type", "convert", "repack-all"])
     p.add_argument("path")
     p.add_argument("--to", default="ext4", help="Filesystem tujuan convert")
+    p.add_argument("--from", dest="from_fs", default="auto",
+                   help="Filesystem sumber (auto/dir/ext4/erofs/f2fs, default auto)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Hanya tampilkan perintah yang akan dijalankan, tanpa convert")
     p.add_argument("--out", default=None)
 
     p = sub.add_parser("debloat", help="Remove bloatware: list / remove APK sistem")
@@ -315,9 +319,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.action == "type":
                 print(f"{args.path}: {rom_mod.detect_file_type(args.path)}")
             elif args.action == "convert":
-                cmd = images.fs_convert_command(args.path, "auto", args.to, args.out or "out.img")
-                print("Perintah konversi (belum dijalankan — butuh tool eksternal):")
-                print("  " + " ".join(cmd))
+                out = args.out or "out.img"
+                if args.dry_run:
+                    plan = images.convert_plan(args.path, args.from_fs, args.to, out)
+                    print("Rencana konversi (dry-run — tidak ada yang dijalankan):")
+                    for cmd in plan:
+                        print("  " + " ".join(cmd))
+                else:
+                    _out(images.convert_image(args.path, args.from_fs, args.to, out), as_json)
             elif args.action == "repack-all":
                 results = repack_all(Path(args.path))
                 _out(results, as_json)

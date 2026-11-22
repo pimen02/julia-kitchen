@@ -37,9 +37,12 @@ import json
 import shutil
 import struct
 import tarfile
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import rom as rom_mod
 from .errors import KitchenError, ToolMissing
 from .tools import require_tool, run_external
 
@@ -575,12 +578,14 @@ def vendor_boot_unpack(image: str | Path, out_dir: str | Path) -> dict:
 
 
 def fs_convert_command(image: str | Path, from_fs: str, to_fs: str, out_path: str) -> list[str]:
-    """Perintah konversi filesystem (ext4/f2fs/erofs) — dibuat, belum dijalankan.
+    """Perintah build UTAMA konversi filesystem — dipertahankan untuk kompatibilitas.
 
-    Konversi beneran butuh tool eksternal (make_ext4fs / mkfs.f2fs /
-    mkfs.erofs) dan image hasil unpack; v1 hanya menyiapkan perintahnya.
+    Ini hanya SATU langkah dari rencana lengkap (:func:`convert_plan`):
+    untuk f2fs masih ada langkah kedua (``sload.f2fs``), dan untuk sumber
+    berupa file image masih ada langkah ekstraksi sebelumnya. Pakai
+    :func:`convert_image` untuk menjalankan konversi beneran, atau
+    :func:`convert_plan` untuk melihat semua perintah yang akan dijalankan.
     """
-    from_fs = from_fs.lower()
     to_fs = to_fs.lower()
     if to_fs == "ext4":
         return ["make_ext4fs", "-s", "-l", "0", "-a", "system", str(out_path), str(image)]
@@ -589,6 +594,251 @@ def fs_convert_command(image: str | Path, from_fs: str, to_fs: str, out_path: st
     if to_fs == "f2fs":
         return ["mkfs.f2fs", "-O", "extra_attr", str(out_path)]
     raise KitchenError(f"Konversi ke filesystem {to_fs} tidak didukung (pilih ext4/erofs/f2fs)")
+
+
+# ---------------------------------------------------------------------------
+# Konversi filesystem — BENAR-BENAR JALAN (bukan cuma menyiapkan perintah)
+# ---------------------------------------------------------------------------
+
+SUPPORTED_FS = ("ext4", "erofs", "f2fs")
+
+# Tool build utama per filesystem tujuan.
+FS_BUILD_TOOLS = {"ext4": "make_ext4fs", "erofs": "mkfs.erofs", "f2fs": "mkfs.f2fs"}
+
+
+def fs_build_commands(source_dir: str | Path, to_fs: str, out_path: str) -> list[list[str]]:
+    """Semua perintah build untuk membuat image tujuan dari folder sumber.
+
+    ext4/erofs selesai dalam satu perintah (tool-nya membangun image
+    berisi dari folder). f2fs butuh DUA langkah: ``mkfs.f2fs`` hanya
+    memformat image KOSONG, isinya dimuat sesudahnya oleh ``sload.f2fs``
+    (sintaks terverifikasi dari man page f2fs-tools:
+    ``sload.f2fs -f <folder> -t / <image>``).
+    """
+    to_fs = to_fs.lower()
+    if to_fs not in SUPPORTED_FS:
+        raise KitchenError(
+            f"Konversi ke filesystem {to_fs} tidak didukung (pilih ext4/erofs/f2fs)")
+    source_dir = str(source_dir)
+    out_path = str(out_path)
+    if to_fs == "ext4":
+        return [["make_ext4fs", "-s", "-l", "0", "-a", "system", out_path, source_dir]]
+    if to_fs == "erofs":
+        return [["mkfs.erofs", "-zlz4", out_path, source_dir]]
+    # f2fs: format kosong, lalu muat isi folder.
+    return [
+        ["mkfs.f2fs", "-O", "extra_attr", out_path],
+        ["sload.f2fs", "-f", source_dir, "-t", "/", out_path],
+    ]
+
+
+def _detect_source_fs(source: Path) -> str:
+    """Tebak filesystem sumber: 'dir' untuk folder, atau ext4/erofs/f2fs untuk image.
+
+    Raise KitchenError kalau sumber bukan folder dan bukan image filesystem
+    yang dikenal (mis. boot.img, zip, atau file acak).
+    """
+    if source.is_dir():
+        return "dir"
+    if not source.is_file():
+        raise KitchenError(f"Sumber konversi tidak ditemukan: {source}")
+    detected = rom_mod.detect_file_type(source)
+    if detected in SUPPORTED_FS:
+        return detected
+    raise KitchenError(
+        f"Tidak bisa mendeteksi filesystem sumber dari {source} "
+        f"(terdeteksi sebagai '{detected}', bukan image ext4/erofs/f2fs). "
+        "Konversi butuh folder hasil unpack atau image filesystem — "
+        "pakai --from untuk menyebut sumber secara eksplisit kalau yakin.")
+
+
+def _extract_image_to_dir(image: Path, from_fs: str, dest_dir: Path, runner=None) -> dict:
+    """Ekstrak image filesystem ke folder (langkah sebelum build ulang).
+
+    ext4 diekstrak dengan ``debugfs rdump`` (terverifikasi di VM ini
+    dengan image ext4 asli dari ``mkfs.ext4``). erofs diekstrak dengan
+    ``fsck.erofs --extract`` (sintaks dari dokumentasi erofs-utils;
+    belum dites dengan tool asli karena tool-nya tidak ada di VM ini).
+    Image f2fs TIDAK BISA diekstrak tanpa mount (butuh root + loop
+    device; f2fs-tools tidak punya pengekstrak userspace) — untuk itu
+    raise KitchenError yang jelas, bukan pura-pura berhasil: unpack dulu
+    di luar kitchen (mount), lalu convert dari foldernya.
+    """
+    runner = runner or run_external
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if from_fs == "ext4":
+        tool = require_tool("debugfs")
+        cmd = [tool, "-R", f"rdump / {dest_dir}", str(image)]
+    elif from_fs == "erofs":
+        tool = require_tool("fsck.erofs")
+        cmd = [tool, f"--extract={dest_dir}", "--force", str(image)]
+    elif from_fs == "f2fs":
+        raise KitchenError(
+            "Ekstraksi image f2fs belum didukung: f2fs tidak punya "
+            "pengekstrak userspace — isinya hanya bisa dibaca dengan "
+            "me-mount image-nya (butuh root + loop device). "
+            "Mount dulu di luar kitchen, lalu convert dari folder hasil mount.")
+    else:  # pragma: no cover - dijaga oleh _detect_source_fs
+        raise KitchenError(f"Ekstraksi dari filesystem {from_fs} tidak didukung")
+    proc = runner(cmd)
+    if proc.returncode != 0:
+        raise KitchenError(
+            f"Ekstraksi image {from_fs} gagal (exit {proc.returncode}): "
+            f"{' '.join(cmd)}\n{proc.stderr.strip()}")
+    if not any(dest_dir.iterdir()):
+        raise KitchenError(
+            f"Ekstraksi image {from_fs} tidak menghasilkan file apa pun di {dest_dir} "
+            "(image mungkin kosong atau rusak).")
+    return {"tool": Path(cmd[0]).name, "command": " ".join(cmd),
+            "extracted_to": str(dest_dir)}
+
+
+def convert_plan(source: str | Path, from_fs: str, to_fs: str, out_path: str) -> list[list[str]]:
+    """Rencana lengkap konversi: daftar perintah yang AKAN dijalankan, berurutan.
+
+    Tanpa menjalankan apa pun — dipakai ``--dry-run`` dan untuk melihat
+    dulu sebelum convert beneran. Untuk sumber image, langkah ekstraksi
+    ikut tercantum di depan langkah build.
+    """
+    source = Path(source)
+    to_fs = to_fs.lower()
+    if to_fs not in SUPPORTED_FS:
+        raise KitchenError(
+            f"Konversi ke filesystem {to_fs} tidak didukung (pilih ext4/erofs/f2fs)")
+    if not source.exists():
+        raise KitchenError(f"Sumber konversi tidak ditemukan: {source}")
+    from_fs = from_fs.lower()
+    if from_fs == "auto":
+        from_fs = _detect_source_fs(source)
+    elif from_fs not in ("dir", *SUPPORTED_FS):
+        raise KitchenError(
+            f"Filesystem sumber {from_fs} tidak didukung (pilih auto/dir/ext4/erofs/f2fs)")
+    if source.is_dir():
+        if from_fs != "dir":
+            raise KitchenError(
+                f"Sumber {source} adalah folder, bukan image {from_fs} — "
+                "pakai --from auto (atau dir) untuk folder hasil unpack.")
+        return fs_build_commands(source, to_fs, out_path)
+    if from_fs == "dir":
+        raise KitchenError(
+            f"Sumber {source} adalah file image, bukan folder — "
+            "pakai --from auto atau nama filesystem-nya (ext4/erofs/f2fs).")
+    if from_fs == to_fs:
+        raise KitchenError(
+            f"Sumber sudah filesystem {from_fs} — tidak ada yang dikonversi. "
+            "Pilih --to yang berbeda dari sumber.")
+    plan: list[list[str]] = []
+    if from_fs == "ext4":
+        plan.append(["debugfs", "-R", "rdump / <folder-ekstrak>", str(source)])
+    elif from_fs == "erofs":
+        plan.append(["fsck.erofs", "--extract=<folder-ekstrak>", "--force", str(source)])
+    elif from_fs == "f2fs":
+        raise KitchenError(
+            "Ekstraksi image f2fs belum didukung: f2fs tidak punya "
+            "pengekstrak userspace — isinya hanya bisa dibaca dengan "
+            "me-mount image-nya (butuh root + loop device). "
+            "Mount dulu di luar kitchen, lalu convert dari folder hasil mount.")
+    plan.extend(fs_build_commands("<folder-ekstrak>", to_fs, out_path))
+    return plan
+
+
+def convert_image(
+    image: str | Path,
+    from_fs: str = "auto",
+    to_fs: str = "ext4",
+    out_path: str | Path = "out.img",
+    runner=None,
+) -> dict:
+    """Konversi filesystem BENAR-BENAR dijalankan, bukan cuma menyiapkan perintah.
+
+    Alur: sumber berupa folder hasil unpack langsung di-build ke image
+    tujuan; sumber berupa file image diekstrak dulu ke folder sementara
+    (ext4 via ``debugfs rdump``, erofs via ``fsck.erofs --extract``),
+    lalu di-build. f2fs di-build dua langkah (``mkfs.f2fs`` + ``sload.f2fs``)
+    supaya isinya ikut masuk — ``mkfs.f2fs`` saja hanya membuat image kosong.
+
+    Batasan yang jujur (bukan pura-pura):
+    * Tool build/ekstrak harus terpasang; kalau tidak ada, gagal dengan
+      ToolMissing yang menyebut NAMA tool + cara install Windows & Linux.
+    * Ekstraksi image f2fs belum didukung (butuh mount root) — lihat
+      :func:`_extract_image_to_dir`.
+    * Konversi diuji dengan tool stub + image tiruan dan ekstraksi ext4
+      asli (debugfs); belum teruji di image ROM nyata atau dengan tool
+      asli make_ext4fs/mkfs.erofs/mkfs.f2fs di VM ini (tool-nya tidak ada).
+    * ``runner`` (opsional, untuk tes) harus mengembalikan objek seperti
+      ``subprocess.CompletedProcess`` (``returncode``/``stdout``/``stderr``).
+
+    Mengembalikan laporan: filesystem sumber/tujuan, tool yang dipakai,
+    semua perintah, durasi, path + ukuran hasil. Gagal keras (bukan
+    diam-diam) kalau tool tidak ada, perintah gagal, atau hasil kosong.
+    """
+    runner = runner or run_external
+    source = Path(image)
+    out = Path(out_path)
+    to_fs = str(to_fs).lower()
+    if to_fs not in SUPPORTED_FS:
+        raise KitchenError(
+            f"Konversi ke filesystem {to_fs} tidak didukung (pilih ext4/erofs/f2fs)")
+    if not source.exists():
+        raise KitchenError(f"Sumber konversi tidak ditemukan: {source}")
+    resolved_from = str(from_fs).lower()
+    if resolved_from == "auto":
+        resolved_from = _detect_source_fs(source)
+    elif resolved_from not in ("dir", *SUPPORTED_FS):
+        raise KitchenError(
+            f"Filesystem sumber {from_fs} tidak didukung (pilih auto/dir/ext4/erofs/f2fs)")
+    if source.is_dir() and resolved_from != "dir":
+        raise KitchenError(
+            f"Sumber {source} adalah folder, bukan image {resolved_from} — "
+            "pakai --from auto (atau dir) untuk folder hasil unpack.")
+    if source.is_file() and resolved_from == "dir":
+        raise KitchenError(
+            f"Sumber {source} adalah file image, bukan folder — "
+            "pakai --from auto atau nama filesystem-nya (ext4/erofs/f2fs).")
+    if source.is_file() and resolved_from == to_fs:
+        raise KitchenError(
+            f"Sumber sudah filesystem {resolved_from} — tidak ada yang dikonversi. "
+            "Pilih --to yang berbeda dari sumber.")
+
+    started = time.monotonic()
+    commands: list[str] = []
+    tools_used: list[str] = []
+    extraction: dict | None = None
+    with tempfile.TemporaryDirectory(prefix="julia-kitchen-convert-") as tmp:
+        if source.is_dir():
+            source_dir = source
+        else:
+            extract_dir = Path(tmp) / "extracted"
+            extraction = _extract_image_to_dir(source, resolved_from, extract_dir, runner)
+            commands.append(extraction["command"])
+            tools_used.append(extraction["tool"])
+            source_dir = extract_dir
+        for cmd in fs_build_commands(source_dir, to_fs, out):
+            tool_name = Path(cmd[0]).name
+            tool_path = require_tool(tool_name)
+            argv = [tool_path, *cmd[1:]]
+            proc = runner(argv)
+            commands.append(" ".join(argv))
+            tools_used.append(tool_name)
+            if proc.returncode != 0:
+                raise KitchenError(
+                    f"Konversi ke {to_fs} gagal (exit {proc.returncode}): "
+                    f"{' '.join(argv)}\n{proc.stderr.strip()}")
+        if not out.is_file() or out.stat().st_size == 0:
+            raise KitchenError(
+                f"Konversi ke {to_fs} selesai tanpa hasil: {out} tidak ada "
+                "atau kosong — tool mungkin gagal diam-diam.")
+    return {
+        "source": str(source),
+        "from_fs": resolved_from,
+        "to_fs": to_fs,
+        "tools": tools_used,
+        "commands": commands,
+        "extraction": extraction,
+        "out_path": str(out),
+        "out_size": out.stat().st_size,
+        "duration_s": round(time.monotonic() - started, 3),
+    }
 
 
 # ---------------------------------------------------------------------------
