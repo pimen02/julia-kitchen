@@ -2,7 +2,7 @@
 
 **Kitchen ROM Android untuk PC (Linux + Windows) — terinspirasi MIO-KITCHEN, ditambah patch mock location.**
 
-Julia Kitchen adalah aplikasi desktop untuk membongkar, mengoprek, dan membangun ulang ROM Android — ala MIO-KITCHEN / CRB Android Kitchen — dengan satu fitur utama: **patch mock location di level sistem, lewat ROM, tanpa root** (di CRB, fitur ini ada sebagai fitur premium/berbayar — bos pernah pakai).
+Julia Kitchen adalah aplikasi desktop untuk membongkar, mengoprek, dan membangun ulang ROM Android — ala MIO-KITCHEN / CRB Android Kitchen — dengan satu fitur utama: **patch mock location di level sistem, lewat ROM, tanpa root** (di CRB, fitur ini ada sebagai fitur premium/berbayar).
 
 Konsepnya (sesuai keputusan 13 Nov 2026): edit `/system/framework/services.jar` di dalam ROM, build ulang, lalu flash ROM hasil build ke HP target. **Tanpa root, tanpa Magisk di alur utama.** Patch boot/vbmeta hanya untuk mematikan verifikasi supaya `services.jar` hasil edit mau di-load.
 
@@ -330,7 +330,7 @@ Dokumen debloat lengkap: [docs/DEBLOAT.md](docs/DEBLOAT.md).
 
 Perbandingan lengkap ada di [docs/FEATURES.md](docs/FEATURES.md). Yang di bawah ini **hanya klaim yang benar-benar ada implementasi + tesnya di v1** — selebihnya tidak diklaim.
 
-1. **Patch mock location A/B/C.** Patch `services.jar` level sistem (tanpa root) untuk Android 12–15, dengan verifikasi gagal-keras. (Di CRB, fitur sejenis ada sebagai fitur premium/berbayar — bos pernah pakai.)
+1. **Patch mock location A/B/C.** Patch `services.jar` level sistem (tanpa root) untuk Android 12–15, dengan verifikasi gagal-keras. (Di CRB, fitur sejenis ada sebagai fitur premium/berbayar.)
 2. **Aturan keras boot + vbmeta ditegakkan otomatis.** `final-check` dan `pipeline` menolak lanjut dan `flash-plan` menandai hasil **TIDAK AMAN DI-FLASH** kalau ROM oprek belum dipatch boot + vbmeta — mencegah bootloop karena langkah kelewat.
 3. **Deteksi versi Android 9–17.** Mendeteksi API 28–37 dari `build.prop` dan membedakan layout mock 12+ vs pra-12 — dites lewat fixture (bukan ROM nyata, lihat Batasan).
 4. **Debloat yang dites + aman.** Perlindungan aplikasi kritis (tolak tanpa konfirmasi, atomic), backup + laporan JSON, dry-run, dan peringatan debloat kritis di final check.
