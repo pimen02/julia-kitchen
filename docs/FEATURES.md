@@ -1,6 +1,6 @@
-# Daftar Fitur — Julia Kitchen v1 vs MIO-KITCHEN
+# Daftar Fitur — Julia Kitchen v1
 
-Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, dengan sumber. Status ditulis jujur berdasarkan kode di repo ini (dicek 22 Nov 2026) — bukan dari klaim pemasaran.
+Dokumen ini mendata fitur Julia Kitchen v1, dengan sumber per fitur. Kolom MIO-KITCHEN adalah referensi dari tabel XDA. Status ditulis jujur berdasarkan kode di repo ini (dicek 22 Nov 2026) — bukan dari klaim pemasaran.
 
 ## Sumber perbandingan
 
@@ -17,7 +17,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | ⚠️ | **Wrapper / sebagian** — butuh tool eksternal, atau hanya menyiapkan perintah |
 | ❌ | **Belum di v1** |
 
-## 1. Fitur ala MIO-KITCHEN (tabel XDA)
+## 1. Fitur kitchen ROM (referensi tabel XDA)
 
 | Fitur (nama di tabel XDA) | MIO-KITCHEN | Julia Kitchen v1 | Keterangan |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | Delete single partition | ✓ | ❌ | Tidak ada perintah hapus partisi tunggal di v1. |
 | ROM extraction automatically | ✓ | 🟡 | `kitchen unpack <zip/tar/folder> <dest>` + `scan_rom`. Ada di CLI+GUI, belum ada tes pytest khusus. |
 | Customizable bash scripts | ✓ (bahkan support python script) | 🟡 | `kitchen plugin run <project> <script.py/.sh>` + `plugin list`. Ada, belum ada tes pytest khusus. |
-| Debloater | "Supporting" (v4.1.5) / ✓ (v4.2.0) | ✅ | `kitchen debloat list/remove` + tab Debloat. **9 tes lolos**: list, remove, backup, perlindungan kritis (atomic), dry-run, final-check warning. Tambahan dari Mio: daftar kritis + backup + laporan JSON + peringatan final-check. |
+| Debloater | "Supporting" (v4.1.5) / ✓ (v4.2.0) | ✅ | `kitchen debloat list/remove` + tab Debloat. **9 tes lolos**: list, remove, backup, perlindungan kritis (atomic), dry-run, final-check warning. Dilengkapi: daftar kritis + backup + laporan JSON + peringatan final-check. |
 | Unpack/Repack boot.img | ✓ | ✅ | Pure Python (header `ANDROID!` v0–v4 + trailer vbmeta/footer AVB): `kitchen boot info/unpack/repack/patch`. **6 tes lolos** (roundtrip v3/v4 sintetis byte-identik + tolak payload berubah + regresi v0); roundtrip boot.img v3 asli (Redmi Note 11, spesn) terverifikasi byte-identik 22 Nov 2026. |
 | Dtb extraction | "Supporting" | ❌ | Tidak ada ekstraksi DTB di v1 (yang ada: DTBO, lihat bawah). |
 | Unpack/Repack dtbo.img | ✓ (di CRB; di tabel Mio tercakup "Build image") | 🟡 | Pure Python: `kitchen dtbo info/unpack/repack`. Ada, belum ada tes pytest khusus. |
@@ -48,11 +48,11 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | Output formats (img / new.dat / new.dat.br / lz4.tar) | ✓ (di CRB) | ❌ | Tidak ada pilihan format output di v1. |
 | Format khusus lain (kdz, ozip/ofp, PAC, MTK port, sdat, dtc, logo, payload) | ✓ (di CRB/Mio, sebagian) | ❌ | Hanya disebut di docstring `images.py` — **tidak ada fungsi / CLI-nya di v1**. |
 
-## 2. Fitur yang HANYA ada di Julia Kitchen (tidak ada di Mio)
+## 2. Fitur tambahan Julia Kitchen
 
 | Fitur | Status v1 | Keterangan |
 |---|---|---|
-| **Patch mock location A/B/C di `services.jar`** | ✅ | **13 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). Catatan: di CRB, patch mock location ada sebagai fitur premium/berbayar (bos pernah pakai) — jadi pembeda ini berlaku terhadap Mio, bukan terhadap CRB. |
+| **Patch mock location A/B/C di `services.jar`** | ✅ | **13 tes lolos.** Patch A (NOP `setIsFromMockProvider`), B (paksa `noteOp(OP_MOCK_LOCATION)` true + `return true`), C (gnss-off). Mode folder `.smali` (pure Python) dan mode `services.jar` (butuh baksmali/smali). Mengikuti Smali Patcher Reborn (`Catalog.java`). Catatan: di CRB, patch mock location ada sebagai fitur premium/berbayar (bos pernah pakai). |
 | **Verifikasi patch gagal keras** | ✅ | `kitchen verify` menghitung sisa panggilan `setIsFromMockProvider` — harus nol setelah Patch A. Kalau kelas target tidak ditemukan, patch gagal (`PatchFailed`), tidak pernah silent no-op. Dites (termasuk fixture negatif + fixture pra-12). |
 | **Final check — aturan keras boot+vbmeta** | 🟡 | `kitchen final-check` / `pipeline` menolak lanjut kalau ROM oprek belum dipatch boot + vbmeta (hasil ditandai **TIDAK AMAN DI-FLASH**). Logikanya ada; yang dites pytest baru jalur peringatan debloat kritis — jalur boot/vbmeta belum ada tes pytest khusus. |
 | **Rencana flash + checklist keselamatan** | 🟡 | `kitchen flash-plan` mencetak perintah fastboot (`--disable-verity --disable-verification`) + checklist (firmware stok, HP tes, bootloader unlock, baterai >50%, dst). Tool **tidak me-flash sendiri**. Ada, belum ada tes pytest khusus. |
@@ -60,15 +60,15 @@ Dokumen ini membandingkan Julia Kitchen v1 dengan MIO-KITCHEN, fitur per fitur, 
 | **APK decode / build / decompile / sign** | ⚠️ | `kitchen apk decode/build` (apktool), `kitchen jadx` (decompile, baca saja). Wrapper — butuh tool eksternal. `apksigner sign/verify` ada di `apk.py` tapi **belum ada subcommand CLI-nya di v1**. |
 | **GUI 8 tab (Tkinter)** | 🟡 | Tab: Proyek & ROM, Mock Location, Boot & VBMeta, Images, Debloat, APK, Flash, Tools. GUI memanggil lapisan layanan yang sama dengan CLI. Smoke test di Linux (`xvfb-run`): 8 tab tampil tanpa crash. Windows belum dites. |
 
-## 3. Ringkasan vs Mio
+## 3. Ringkasan
 
-**Yang sudah menyamai Mio di v1:** project, unpack ROM, plugin, boot/dtbo unpack-repack, super unpack/build (wrapper), vbmeta tool, tar manager, log, debloat.
+**Yang sudah ada di v1:** project, unpack ROM, plugin, boot/dtbo unpack-repack, super unpack/build (wrapper), vbmeta tool, tar manager, log, debloat.
 
-**Yang melebihi Mio di v1 (dengan bukti tes):** patch mock location A/B/C + verifikasi gagal-keras (tidak ada di Mio), debloat dengan perlindungan kritis + backup + laporan JSON (9 tes), deteksi Android sampai API 37 (7 tes).
+**Yang sudah ada di v1 (dengan bukti tes):** patch mock location A/B/C + verifikasi gagal-keras, debloat dengan perlindungan kritis + backup + laporan JSON (9 tes), deteksi Android sampai API 37 (7 tes).
 
-**Yang melebihi Mio di v1 (tanpa tes pytest khusus):** aturan keras boot+vbmeta di final-check/flash-plan, cek tool eksternal dengan petunjuk install.
+**Yang sudah ada di v1 (tanpa tes pytest khusus):** aturan keras boot+vbmeta di final-check/flash-plan, cek tool eksternal dengan petunjuk install.
 
-**Yang belum menyamai Mio di v1:** delete single partition, deodexer, dtb extraction, Samsung DISARM, AMLogic/RockChip/Pac, format khusus (kdz/ozip/ofp/sdat/dtc/logo), build image bulk, output format new.dat/lz4.tar, dan dukungan Android 14/15+ di **ROM nyata** (baru fixture).
+**Yang belum ada di v1:** delete single partition, deodexer, dtb extraction, Samsung DISARM, AMLogic/RockChip/Pac, format khusus (kdz/ozip/ofp/sdat/dtc/logo), build image bulk, output format new.dat/lz4.tar, dan dukungan Android 14/15+ di **ROM nyata** (baru fixture).
 
 ## 4. Cara membaca dokumen ini
 
